@@ -1,0 +1,197 @@
+package com.zyproject.ui;
+
+import com.zyproject.domain.Article;
+import com.zyproject.domain.ArticleQuery;
+import com.zyproject.domain.ArticleStatus;
+import com.zyproject.domain.Comment;
+import com.zyproject.domain.PageResult;
+import com.zyproject.domain.ReviewEvent;
+import com.zyproject.domain.Role;
+import com.zyproject.domain.User;
+import com.zyproject.repository.ArticleRepository;
+import com.zyproject.repository.CategoryRepository;
+import com.zyproject.repository.CommentRepository;
+import com.zyproject.repository.LikeRepository;
+import com.zyproject.repository.ReviewEventRepository;
+import com.zyproject.repository.TagRepository;
+import com.zyproject.service.ArticleService;
+import com.zyproject.service.CommentService;
+import com.zyproject.service.LikeService;
+import com.zyproject.service.ModerationService;
+import com.zyproject.service.TaxonomyService;
+import org.junit.jupiter.api.Test;
+
+import javax.swing.JTabbedPane;
+import javax.swing.SwingUtilities;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.GraphicsEnvironment;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+
+/** Builds the main window and the article dialog for every role, without showing either. */
+class WorkspaceSmokeTest {
+    /** Loads the detail dialog starts: comments, the like count, the viewer's own like, and the review note. */
+    private static final int DETAIL_LOADS = 4;
+
+    /** Counts the background loads the windows start, so the test can wait for them before disposing. */
+    private static final AtomicInteger LOADS = new AtomicInteger();
+
+    private static final ArticleRepository ARTICLE_STORE = new ArticleRepository() {
+        @Override
+        public Optional<Article> findById(long id) {
+            return Optional.empty();
+        }
+
+        @Override
+        public PageResult<Article> search(ArticleQuery query) {
+            LOADS.incrementAndGet();
+            return new PageResult<>(List.of(), 0, query.page(), query.pageSize());
+        }
+
+        @Override
+        public Article save(Article article) {
+            return article;
+        }
+
+        @Override
+        public boolean update(Article article) {
+            return true;
+        }
+
+        @Override
+        public boolean updateStatus(long articleId, ArticleStatus expected, ArticleStatus next) {
+            return true;
+        }
+    };
+
+    private static final CommentRepository COMMENT_STORE = new CommentRepository() {
+        @Override
+        public Comment save(Comment comment) {
+            return comment;
+        }
+
+        @Override
+        public List<Comment> findByArticleId(long articleId) {
+            LOADS.incrementAndGet();
+            return List.of();
+        }
+
+        @Override
+        public boolean delete(long commentId) {
+            return true;
+        }
+    };
+
+    private static final LikeRepository LIKE_STORE = new LikeRepository() {
+        @Override
+        public boolean exists(long articleId, long userId) {
+            LOADS.incrementAndGet();
+            return false;
+        }
+
+        @Override
+        public boolean add(long articleId, long userId) {
+            return true;
+        }
+
+        @Override
+        public boolean remove(long articleId, long userId) {
+            return true;
+        }
+
+        @Override
+        public long count(long articleId) {
+            LOADS.incrementAndGet();
+            return 0;
+        }
+    };
+
+    private static final ReviewEventRepository EVENT_STORE = new ReviewEventRepository() {
+        @Override
+        public boolean apply(ReviewEvent event, ArticleStatus expected, ArticleStatus next) {
+            return true;
+        }
+
+        @Override
+        public Optional<ReviewEvent> findLatest(long articleId) {
+            LOADS.incrementAndGet();
+            return Optional.empty();
+        }
+    };
+
+    private static final ArticleService ARTICLES = new ArticleService(ARTICLE_STORE);
+    private static final ModerationService MODERATION = new ModerationService(ARTICLE_STORE, EVENT_STORE);
+    private static final CommentService COMMENTS = new CommentService(COMMENT_STORE);
+    private static final LikeService LIKES = new LikeService(LIKE_STORE);
+    private static final TaxonomyService TAXONOMY = new TaxonomyService(List::of, List::of);
+
+    @Test
+    void workspaceAndArticleDialogBuildForEveryRole() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "A display is needed to build Swing windows");
+        new DefaultThemeProvider("flatlaf-light").install();
+
+        build(EnumSet.of(Role.READER), List.of("文章"), 1);
+        build(EnumSet.of(Role.AUTHOR), List.of("文章", "写文章"), 1);
+        build(EnumSet.of(Role.ADMIN), List.of("文章", "写文章", "内容审核"), 2);
+    }
+
+    /** listLoads is the number of article searches the role's panels start from their constructors. */
+    private static void build(EnumSet<Role> roles, List<String> expectedTabs, int listLoads) throws Exception {
+        LOADS.set(0);
+        User user = new User(1, "smoke", "hash", roles, true);
+        int expectedLoads = listLoads + DETAIL_LOADS;
+        MainFrame[] built = new MainFrame[1];
+        SwingUtilities.invokeAndWait(() -> built[0] = new MainFrame(user, ARTICLES, MODERATION, COMMENTS, LIKES,
+                TAXONOMY));
+        MainFrame frame = built[0];
+
+        Article article = new Article(1, 1, "smoke", "冒烟测试文章", "正文", ArticleStatus.PUBLISHED, null, null, null, null);
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals(expectedTabs, tabTitles(frame));
+            new ArticleDetailDialog(frame, user, article, ARTICLES, MODERATION, COMMENTS, LIKES, null).dispose();
+        });
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (LOADS.get() < expectedLoads && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        // Each finished load posts its update to the event dispatch thread; flushing it lets those updates run
+        // before the window goes away.
+        SwingUtilities.invokeAndWait(() -> {
+        });
+        assertEquals(expectedLoads, LOADS.get());
+        SwingUtilities.invokeAndWait(frame::dispose);
+    }
+
+    private static List<String> tabTitles(MainFrame frame) {
+        JTabbedPane tabs = tabbedPane(frame);
+        List<String> titles = new ArrayList<>();
+        for (int index = 0; index < tabs.getTabCount(); index++) {
+            titles.add(tabs.getTitleAt(index));
+        }
+        return titles;
+    }
+
+    private static JTabbedPane tabbedPane(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JTabbedPane tabs) {
+                return tabs;
+            }
+            if (child instanceof Container nested) {
+                JTabbedPane deeper = tabbedPane(nested);
+                if (deeper != null) {
+                    return deeper;
+                }
+            }
+        }
+        return null;
+    }
+}
