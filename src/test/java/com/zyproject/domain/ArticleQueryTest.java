@@ -1,0 +1,36 @@
+package com.zyproject.domain;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class ArticleQueryTest {
+    @Test
+    void clampsPagingAndCalculatesOffset() {
+        ArticleQuery query = new ArticleQuery(" Java ", null, null, null, null, 0, 500, null, true);
+
+        assertEquals("Java", query.keyword());
+        assertEquals(1, query.page());
+        assertEquals(100, query.pageSize());
+        assertEquals(0, query.offset());
+        assertEquals("created_at", query.sortBy());
+    }
+
+    @Test
+    void calculatesTotalPagesWithAtLeastOnePage() {
+        assertEquals(3, new PageResult<>(java.util.List.of(1), 21, 1, 10).totalPages());
+        assertEquals(1, new PageResult<>(java.util.List.of(), 0, 1, 10).totalPages());
+    }
+
+    @Test
+    void withStatusKeepsEveryOtherFilter() {
+        ArticleQuery own = new ArticleQuery("Java", 7L, 2L, "spring", null, 3, 10, "title", false);
+
+        ArticleQuery published = own.withStatus(ArticleStatus.PUBLISHED);
+
+        assertEquals(ArticleStatus.PUBLISHED, published.status());
+        assertEquals("Java", published.keyword());
+        assertEquals(7L, published.authorId());
+        assertEquals(3, published.page());
+    }
+}
