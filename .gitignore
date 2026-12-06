@@ -1,0 +1,14 @@
+# Maven and generated compiler output
+target/
+build/
+out/
+
+# IDE and operating-system files
+.idea/workspace.xml
+.idea/httpRequests/
+.DS_Store
+
+# Local runtime configuration and logs
+.env
+*.local.properties
+*.log
