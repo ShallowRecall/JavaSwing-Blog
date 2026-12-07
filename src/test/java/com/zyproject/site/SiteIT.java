@@ -12,7 +12,9 @@ import com.zyproject.jdbc.JdbcArticleRepository;
 import com.zyproject.jdbc.JdbcCategoryRepository;
 import com.zyproject.jdbc.JdbcCommentRepository;
 import com.zyproject.jdbc.JdbcLikeRepository;
+import com.zyproject.jdbc.JdbcLimitRepository;
 import com.zyproject.jdbc.JdbcReviewEventRepository;
+import com.zyproject.jdbc.JdbcSessionRepository;
 import com.zyproject.jdbc.JdbcTagRepository;
 import com.zyproject.jdbc.JdbcUserRepository;
 import com.zyproject.jdbc.StoredTimes;
@@ -31,6 +33,10 @@ import java.time.Instant;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -56,11 +62,7 @@ class SiteIT {
         new LikeService(TestDatabase.likes()).like(author, article.id());
 
         SiteConfig config = new SiteConfig("127.0.0.1", 0, "博客", "简介");
-        SiteHandler handler = SiteWiring.handler(config, new ArticleService(new JdbcArticleRepository(dataSource)),
-                new CommentService(new JdbcCommentRepository(dataSource)),
-                new LikeService(new JdbcLikeRepository(dataSource)),
-                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
-                new JdbcReviewEventRepository(dataSource), new JdbcUserRepository(dataSource), Instant::now);
+        SiteHandler handler = handler(dataSource, config);
         try (SiteServer server = SiteServer.start(config, 2, handler)) {
             HttpClient client = HttpClient.newHttpClient();
             String home = get(client, server, "/");
@@ -95,11 +97,7 @@ class SiteIT {
         Article article = TestDatabase.articles().save(new Article(0, author.id(), "读者来看的文章 <b>", "正文",
                 ArticleStatus.PUBLISHED, category, Set.of(), null, null));
         SiteConfig config = new SiteConfig("127.0.0.1", 0, "博客", "简介");
-        SiteHandler handler = SiteWiring.handler(config, new ArticleService(new JdbcArticleRepository(dataSource)),
-                new CommentService(new JdbcCommentRepository(dataSource)),
-                new LikeService(new JdbcLikeRepository(dataSource)),
-                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
-                new JdbcReviewEventRepository(dataSource), new JdbcUserRepository(dataSource), Instant::now);
+        SiteHandler handler = handler(dataSource, config);
         try (SiteServer server = SiteServer.start(config, 2, handler)) {
             Browser browser = new Browser().visits(server);
 
@@ -172,11 +170,7 @@ class SiteIT {
         StoredTimes.articleUpdatedAt(second.id(), secondDay.plusSeconds(60));
 
         SiteConfig config = new SiteConfig("127.0.0.1", 0, "博客", "简介");
-        SiteHandler handler = SiteWiring.handler(config, new ArticleService(new JdbcArticleRepository(dataSource)),
-                new CommentService(new JdbcCommentRepository(dataSource)),
-                new LikeService(new JdbcLikeRepository(dataSource)),
-                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
-                new JdbcReviewEventRepository(dataSource), new JdbcUserRepository(dataSource), Instant::now);
+        SiteHandler handler = handler(dataSource, config);
         try (SiteServer server = SiteServer.start(config, 2, handler)) {
             HttpClient client = HttpClient.newHttpClient();
 
@@ -202,6 +196,52 @@ class SiteIT {
         }
     }
 
+    @Test
+    void aRestartKeepsWhoIsSignedInAndHowOftenAnAddressHasSignedUp() throws Exception {
+        DataSource dataSource = TestDatabase.dataSource();
+        User reader = TestDatabase.newUser(Role.READER);
+        // An address of its own, because every other test of the site comes from the same one.
+        Browser signedIn = new Browser();
+        Browser stranger = new Browser();
+        signedIn.forwardedFor = stranger.forwardedFor = "198.51.100.77";
+        SiteConfig config = new SiteConfig("127.0.0.1", 0, "博客", "简介", true);
+        SiteServer first = SiteServer.start(config, 2, handler(dataSource, config));
+        String token;
+        try {
+            signedIn.visits(first);
+            stranger.visits(first);
+            signedIn.get("/login");
+            assertEquals(303, signedIn.post("/login", "csrf", signedIn.formSecret(), "username", reader.username(),
+                    "password", TestDatabase.PASSWORD).statusCode());
+            token = signedIn.session();
+            assertNotNull(token);
+            for (int i = 1; i <= 3; i++) {
+                assertEquals(303, signUp(stranger, "again" + i).statusCode());
+            }
+            assertEquals(1, sessionsKept(Tokens.hash(token)));
+        } finally {
+            first.close();
+        }
+
+        try (SiteServer second = SiteServer.start(config, 2, handler(dataSource, config))) {
+            signedIn.visits(second);
+            stranger.visits(second);
+
+            assertTrue(signedIn.body("/").contains("<span class=\"account__name\">" + reader.username() + "</span>"));
+            assertEquals(303, signUp(stranger, "again4").statusCode());
+            assertEquals(303, signUp(stranger, "again5").statusCode());
+            assertEquals(429, signUp(stranger, "again6").statusCode());
+            assertTrue(TestDatabase.users().findByUsername("again5").isPresent());
+            assertFalse(TestDatabase.users().findByUsername("again6").isPresent());
+
+            assertEquals(303, signedIn.post("/logout", "csrf", Browser.secretOf(signedIn.body("/"))).statusCode());
+            assertEquals(0, sessionsKept(Tokens.hash(token)));
+            // A copy of the cookie kept from before is worth nothing now.
+            signedIn.session(token);
+            assertTrue(signedIn.body("/").contains("class=\"account__in\" href=\"/login\">登录"));
+        }
+    }
+
     /** An article written, submitted, and approved the way the desktop client does it. */
     private static Article approved(ArticleService articles, ModerationService moderation, User author, User admin,
                                     String title, Category category) {
@@ -209,6 +249,33 @@ class SiteIT {
                 category, Set.of(), null, null));
         articles.submitForReview(author, draft.id());
         return moderation.review(admin, draft.id(), ReviewDecision.APPROVED, "可以发布");
+    }
+
+    /** The site over the real repositories, the way SiteApplication wires it. */
+    private static SiteHandler handler(DataSource dataSource, SiteConfig config) {
+        return SiteWiring.handler(config, new ArticleService(new JdbcArticleRepository(dataSource)),
+                new CommentService(new JdbcCommentRepository(dataSource)),
+                new LikeService(new JdbcLikeRepository(dataSource)),
+                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
+                new JdbcReviewEventRepository(dataSource), new JdbcUserRepository(dataSource),
+                new JdbcSessionRepository(dataSource), new JdbcLimitRepository(dataSource), Instant::now);
+    }
+
+    private static HttpResponse<String> signUp(Browser browser, String username) throws Exception {
+        return browser.signUp(username, TestDatabase.PASSWORD, TestDatabase.PASSWORD);
+    }
+
+    /** How many sessions the table keeps under the hash of a token. */
+    private static int sessionsKept(String tokenHash) throws SQLException {
+        try (Connection connection = TestDatabase.dataSource().getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "select count(*) from site_sessions where token_hash=?")) {
+            statement.setString(1, tokenHash);
+            try (ResultSet rs = statement.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
     }
 
     private static String get(HttpClient client, SiteServer server, String path) throws Exception {
