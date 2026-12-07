@@ -2,7 +2,7 @@
 
 A personal blog written in Java 17 and backed by MySQL 8: a Swing desktop client for writing and reviewing articles, and a web site where visitors read them.
 
-Authors write drafts and submit them for review. Administrators approve, reject, or take articles offline and manage comments. Readers browse, comment, and like published articles in the client, and read them on the site.
+Authors write drafts and submit them for review. Administrators approve, reject, or take articles offline and manage comments. Visitors read the published articles on the site, and sign up there to comment and like them.
 
 ## Requirements
 
@@ -65,8 +65,9 @@ mvn exec:java -Dblog.main.class=com.zyproject.SiteApplication
 Open <http://127.0.0.1:8080>. Stop it with Ctrl+C. An article appears on the site as soon as it is approved and
 leaves it when it is taken offline. An article is written in Markdown: headings, emphasis, lists, quotations,
 tables, links, and code blocks are shown formatted, and a line break inside a paragraph stays a line break. After a
-blank line, lines indented by four spaces or a tab are a code block. HTML in the text is shown as text, and an image
-is shown only when the site itself serves it, because the site loads nothing from other sites.
+blank line, lines indented by four spaces or a tab are a code block. HTML in the text is shown as text. A link or an
+image keeps its address only when it is relative or uses https (mailto as well for a link); the pages run no
+scripts and load nothing else from other sites.
 
 | Setting | Property | Environment variable | Default |
 | --- | --- | --- | --- |
@@ -74,10 +75,35 @@ is shown only when the site itself serves it, because the site loads nothing fro
 | Port | `blog.site.port` | `BLOG_SITE_PORT` | `8080` |
 | Site name | `blog.site.title` | `BLOG_SITE_TITLE` | `JavaSwing Blog` |
 | Introduction on the home page | `blog.site.description` | `BLOG_SITE_DESCRIPTION` | `记录、思考与分享` |
+| Believe the reverse proxy about the visitor's address and HTTPS | `blog.site.trust-proxy` | `BLOG_SITE_TRUST_PROXY` | `false` |
 
-By default only this machine can reach the site. To let others read it, set `BLOG_SITE_BIND=0.0.0.0` and put it
-behind a reverse proxy that provides HTTPS. Commenting and liking need an account and are done in the desktop
-client; the site shows the comments and the like count.
+The newest articles come first, by the time each one was first approved, so editing an old article does not move
+it to the top. Every article page links to the one before it and the one after it, and `/feed.xml` offers the
+latest 20 as RSS, which most feed readers follow.
+
+Commenting and liking are done on the site, under a signed-in account. Anyone can create a reader account at
+`/register`; accounts with other roles are still created by an administrator. A sign-in lasts seven days and is
+forgotten when the site restarts, because sessions are kept in memory. Signing in is limited to ten attempts per
+name in fifteen minutes and signing up to five accounts an hour from one address, so that nobody can guess a
+password; a reader leaves at most one comment every ten seconds.
+
+## Put It Online
+
+By default only this machine can reach the site, which is what a reverse proxy in front of it needs. Put a proxy
+that provides HTTPS on this machine and point your domain at it. [deploy/Caddyfile](deploy/Caddyfile) does this
+with [Caddy](https://caddyserver.com/docs/install): replace `example.com` with your domain and run it with
+`BLOG_SITE_TRUST_PROXY=true` set for the site, so that the address the proxy reports is used for the limits and
+the session cookie is marked as Secure. For example, as a system service:
+
+```sh
+export BLOG_SITE_TRUST_PROXY=true       # with the database settings from Run
+mvn exec:java -Dblog.main.class=com.zyproject.SiteApplication
+caddy run --config deploy/Caddyfile
+```
+
+The site drops a request whose body is announced but not sent within five seconds, which costs nothing with a
+browser and stops an idle connection from keeping a worker waiting. Do not set `BLOG_SITE_BIND=0.0.0.0` unless a
+firewall keeps the port closed to everyone but the proxy.
 
 ## Build and test
 

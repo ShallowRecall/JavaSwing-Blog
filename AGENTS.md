@@ -15,11 +15,11 @@ mvn exec:java -Dblog.main.class=com.zyproject.SiteApplication   # public site on
 mvn package -Ppackage-app      # app image in target/installer (jpackage on PATH)
 ```
 
-Database settings: `-Dblog.db.url`, `-Dblog.db.user`, `-Dblog.db.password`, or `BLOG_DB_*`; the site takes `blog.site.bind`, `.port`, `.title`, `.description`, or `BLOG_SITE_*`. Properties win.
+Settings come from `blog.db.*` or `BLOG_DB_*` and, for the site, `blog.site.*` or `BLOG_SITE_*` (`bind`, `port`, `title`, `description`, `trust-proxy`). Properties win.
 
 ## Coding Style & Naming Conventions
 
-Use four-space indentation, UTF-8, `PascalCase` types, and `camelCase` members; no formatter or linter is configured, so match the surrounding code. Keep JDBC in try-with-resources, wrap multi-statement writes in `JdbcSupport.inTransaction`, and change an article's status only through the conditional updates `updateStatus(id, expected, next)` and `ReviewEventRepository.apply`. Keep database calls off the event dispatch thread with `UiSupport.runAsync`. User-facing text is Chinese.
+Use four-space indentation, UTF-8, `PascalCase` types, and `camelCase` members; no formatter or linter, so match the surrounding code. Keep JDBC in try-with-resources, wrap multi-statement writes in `JdbcSupport.inTransaction`, and change an article's status only through the conditional updates `updateStatus(id, expected, next)` and `ReviewEventRepository.apply`. Keep database calls off the event dispatch thread with `UiSupport.runAsync`. User-facing text is Chinese.
 
 ## Testing Guidelines
 
@@ -31,12 +31,12 @@ Use an imperative subject with a scope: `ui: give every window one visual langua
 
 ## Site Conventions
 
-`SiteHandler` routes, `SitePages` reads through the services, `Templates` renders, and stored text reaches a template only through `Html`. Pages carry no scripts and a `default-src 'none'` policy. Read through `ArticleService.findPage(query, null)` or `findPublished`, never through a repository.
+`SiteHandler` routes, `SitePages` reads through the services, and `Templates` renders. Stored text reaches a template only through `Html`: `Html.body` turns Markdown into HTML and `Html.excerpt` gives plain words. Pages carry no scripts and a `default-src 'none'` policy. Read articles through `ArticleService.findPage(query, null)` or `findPublished`, never through a repository, so drafts stay out. Every POST form carries a hidden `csrf` equal to the `blog_form` cookie. Sessions (`Sessions`) and rate limits (`Throttle`) live in memory, so a restart forgets them.
 
 ## UI Conventions
 
-Build controls with `Kit`, with colors and sizes from `UiTheme`. Mark invalid input with `ProblemLabel`, wrap text with `WrappedLabel` (`WrappedLabel.title` for a title) or `Column`, and report a failure with `UiSupport.showError` or `StartupError`, which say what to do before what the driver reported. Ask and tell through `Dialogs`, never `JOptionPane`. Never name a constant `WIDTH` or `HEIGHT` in a component class: every component inherits both, with the value 1.
+Build controls with `Kit`, with colors and sizes from `UiTheme`. Mark invalid input with `ProblemLabel`, wrap text with `WrappedLabel` or `Column`, and report a failure with `UiSupport.showError` or `StartupError`, saying what to do before what went wrong. Ask and tell through `Dialogs`, never `JOptionPane`. Never name a constant `WIDTH` or `HEIGHT` in a component class: every component inherits both, with the value 1.
 
 ## Security & Configuration Tips
 
-Never commit passwords, connection strings, or data dumps; legacy `db_blog.sql` and `util/DbUtil.java` hold them. Migrations are append-only: add `V3__description.sql` instead of editing an applied file, and never insert accounts or password hashes.
+Never commit passwords, connection strings, or data dumps; legacy `db_blog.sql` and `util/DbUtil.java` hold them. Migrations are append-only: add `V3__description.sql` instead of editing an applied file, and never insert accounts or password hashes. Behind a reverse proxy (`deploy/Caddyfile`) keep the site on `127.0.0.1` and set `blog.site.trust-proxy=true`; only then are `X-Forwarded-Proto` and the last address in `X-Forwarded-For` believed.
