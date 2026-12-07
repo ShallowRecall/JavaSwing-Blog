@@ -101,6 +101,12 @@ final class Icons {
             new Pen().m(20.6, 3.4).v(8.3).h(15.9),
             new Pen().m(21, 12).arc(12, 12, 9, 0, 135).l(3.4, 15.7),
             new Pen().m(8.1, 15.7).h(3.4).v(20.6));
+    /** A framed view with the sun over a hill. */
+    private static final Icon IMAGE = icon(
+            new Pen().m(5, 3).h(19).corner(21, 3, 21, 5, 2).v(19).corner(21, 21, 19, 21, 2).h(5)
+                    .corner(3, 21, 3, 19, 2).v(5).corner(3, 3, 5, 3, 2).z(),
+            circle(9, 9, 2),
+            new Pen().m(21, 15).l(17.914, 11.914).arc(16.5, 13.328, 2, 315, -90).l(6, 21));
     private static final Icon COMMENT = icon(
             new Pen().m(20.8, 14.6).corner(20.8, 16.6, 18.8, 16.6, 2).h(7.2).l(3.2, 20.4).v(5.2)
                     .corner(3.2, 3.4, 5.2, 3.4, 2).h(18.8).corner(20.8, 3.4, 20.8, 5.4, 2).z());
@@ -174,6 +180,10 @@ final class Icons {
 
     static Icon comment() {
         return COMMENT;
+    }
+
+    static Icon image() {
+        return IMAGE;
     }
 
     /** The same drawing in a box factor times as large, for the mark of a page that has nothing to show yet. */

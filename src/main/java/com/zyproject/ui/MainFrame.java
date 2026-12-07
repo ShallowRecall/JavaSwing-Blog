@@ -5,6 +5,7 @@ import com.zyproject.domain.Role;
 import com.zyproject.domain.User;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.CommentService;
+import com.zyproject.service.ImageService;
 import com.zyproject.service.LikeService;
 import com.zyproject.service.ModerationService;
 import com.zyproject.service.TaxonomyService;
@@ -39,12 +40,13 @@ public final class MainFrame extends JFrame {
     private final List<Sidebar.NavItem> items = new ArrayList<>();
 
     public MainFrame(User user, ArticleService articles, ModerationService moderation,
-                     CommentService comments, LikeService likes, TaxonomyService taxonomy) {
+                     CommentService comments, LikeService likes, TaxonomyService taxonomy, ImageService images) {
         this.user = user;
         boolean author = user.hasRole(Role.AUTHOR);
         boolean admin = user.hasRole(Role.ADMIN);
 
-        editor = author || admin ? new ArticleEditorPanel(user, articles, taxonomy, this::refreshData) : null;
+        editor = author || admin
+                ? new ArticleEditorPanel(user, articles, taxonomy, images, this::refreshData) : null;
         articleList = new ArticleListPanel(user, articles, moderation, comments, likes,
                 editor == null ? null : this::editArticle, editor == null ? null : this::writeNewArticle);
         review = admin ? new ReviewPanel(user, articles, moderation, comments, likes, this::editArticle,

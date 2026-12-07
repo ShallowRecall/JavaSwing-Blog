@@ -4,6 +4,7 @@ import com.zyproject.domain.Article;
 import com.zyproject.domain.ArticleQuery;
 import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.Comment;
+import com.zyproject.domain.Image;
 import com.zyproject.domain.PageResult;
 import com.zyproject.domain.ReviewEvent;
 import com.zyproject.domain.Role;
@@ -11,16 +12,19 @@ import com.zyproject.domain.User;
 import com.zyproject.repository.ArticleRepository;
 import com.zyproject.repository.CategoryRepository;
 import com.zyproject.repository.CommentRepository;
+import com.zyproject.repository.ImageRepository;
 import com.zyproject.repository.LikeRepository;
 import com.zyproject.repository.ReviewEventRepository;
 import com.zyproject.repository.TagRepository;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.CommentService;
+import com.zyproject.service.ImageService;
 import com.zyproject.service.LikeService;
 import com.zyproject.service.ModerationService;
 import com.zyproject.service.TaxonomyService;
 import org.junit.jupiter.api.Test;
 
+import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.awt.Container;
@@ -144,6 +148,18 @@ class WorkspaceSmokeTest {
     private static final CommentService COMMENTS = new CommentService(COMMENT_STORE);
     private static final LikeService LIKES = new LikeService(LIKE_STORE);
     private static final TaxonomyService TAXONOMY = new TaxonomyService(List::of, List::of);
+    /** Keeps a picture in memory and gives it the number 1, which is all the windows need of it. */
+    private static final ImageService IMAGES = new ImageService(new ImageRepository() {
+        @Override
+        public Image save(Image image) {
+            return new Image(1, image.name(), image.contentType(), image.content());
+        }
+
+        @Override
+        public Optional<Image> findById(long id) {
+            return Optional.empty();
+        }
+    });
 
     @Test
     void workspaceAndArticleDialogBuildForEveryRole() throws Exception {
@@ -159,15 +175,18 @@ class WorkspaceSmokeTest {
     private static void build(EnumSet<Role> roles, List<String> expectedPages, int listLoads) throws Exception {
         LOADS.set(0);
         User user = new User(1, "smoke", "hash", roles, true);
+        boolean writes = roles.contains(Role.AUTHOR) || roles.contains(Role.ADMIN);
         int expectedLoads = listLoads + DETAIL_LOADS;
         MainFrame[] built = new MainFrame[1];
         SwingUtilities.invokeAndWait(() -> built[0] = new MainFrame(user, ARTICLES, MODERATION, COMMENTS, LIKES,
-                TAXONOMY));
+                TAXONOMY, IMAGES));
         MainFrame frame = built[0];
 
         Article article = new Article(1, 1, "smoke", "冒烟测试文章", "正文", ArticleStatus.PUBLISHED, null, null, null, null);
         SwingUtilities.invokeAndWait(() -> {
             assertEquals(expectedPages, frame.pages());
+            assertEquals(writes ? 1 : 0, buttonsNamed(frame, "插入图片"),
+                    "only those who write articles get the button that inserts a picture");
             new ArticleDetailDialog(frame, user, article, ARTICLES, MODERATION, COMMENTS, LIKES, null).dispose();
         });
         theListFillsItsScrollArea(frame);
@@ -210,6 +229,20 @@ class WorkspaceSmokeTest {
             assertEquals(table.getWidth(), others + table.getColumnModel().getColumn(1).getWidth(),
                     "the title column takes the width the other columns leave");
         });
+    }
+
+    /** How many buttons under the container, at any depth, carry the text. */
+    private static int buttonsNamed(Container container, String text) {
+        int found = 0;
+        for (Component child : container.getComponents()) {
+            if (child instanceof JButton button && text.equals(button.getText())) {
+                found++;
+            }
+            if (child instanceof Container nested) {
+                found += buttonsNamed(nested, text);
+            }
+        }
+        return found;
     }
 
     private static DataTable table(Container container) {
