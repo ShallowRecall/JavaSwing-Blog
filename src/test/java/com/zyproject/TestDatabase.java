@@ -35,7 +35,9 @@ public final class TestDatabase {
     private static final PasswordHasher HASHER = new PasswordHasher(4);
     private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
             .withUrlParam("useSSL", "false")
-            .withUrlParam("allowPublicKeyRetrieval", "true");
+            .withUrlParam("allowPublicKeyRetrieval", "true")
+            // What production's URL says too: without it every time read back is shifted by this machine's zone.
+            .withUrlParam("serverTimezone", "UTC");
     private static volatile HikariDataSource dataSource;
 
     private TestDatabase() {
