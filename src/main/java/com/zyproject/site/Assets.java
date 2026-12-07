@@ -4,19 +4,25 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 
-/** The stylesheet and the icon, read from the application's resources once at startup. */
+/**
+ * The stylesheet and the icons, read from the application's resources once at startup. The icon comes as a
+ * drawing and as a picture: Chrome draws no SVG icon and asks for /favicon.ico on every page instead.
+ */
 public final class Assets {
     private final Reply stylesheet;
-    private final Reply icon;
+    private final Reply picture;
+    private final Reply drawing;
 
-    private Assets(Reply stylesheet, Reply icon) {
+    private Assets(Reply stylesheet, Reply picture, Reply drawing) {
         this.stylesheet = stylesheet;
-        this.icon = icon;
+        this.picture = picture;
+        this.drawing = drawing;
     }
 
     public static Assets load() {
         return new Assets(
                 Reply.asset("text/css; charset=utf-8", read("/site/site.css")),
+                Reply.asset("image/png", read("/site/favicon.png")),
                 Reply.asset("image/svg+xml", read("/site/favicon.svg")));
     }
 
@@ -24,8 +30,14 @@ public final class Assets {
         return stylesheet;
     }
 
-    Reply icon() {
-        return icon;
+    /** The icon as a PNG, which every browser shows, also when it asks for /favicon.ico. */
+    Reply picture() {
+        return picture;
+    }
+
+    /** The icon as an SVG drawing, for the browsers that show one. */
+    Reply drawing() {
+        return drawing;
     }
 
     private static byte[] read(String resource) {

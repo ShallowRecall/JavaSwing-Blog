@@ -32,14 +32,14 @@ final class Templates {
             <path d="M10.4 10.4 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>""";
     private static final String HEART = """
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">\
-            <path d="M8 13.4 3.5 8.9a3 3 0 0 1 4.2-4.3l.3.3.3-.3a3 3 0 0 1 4.2 4.3Z" fill="none" stroke="currentColor" \
-            stroke-width="1.5" stroke-linejoin="round"/></svg>""";
+            <path d="M8 13.4 3.5 8.9a3 3 0 0 1 4.2-4.3l.3.3.3-.3a3 3 0 0 1 4.2 4.3Z" fill="none"
+            stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>""";
     private static final String HEART_FILLED = """
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">\
             <path d="M8 13.4 3.5 8.9a3 3 0 0 1 4.2-4.3l.3.3.3-.3a3 3 0 0 1 4.2 4.3Z" fill="currentColor"/></svg>""";
     private static final String BACK_ICON = """
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">\
-            <path d="M9.5 3.5 5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" \
+            <path d="M9.5 3.5 5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6"
             stroke-linecap="round" stroke-linejoin="round"/></svg>""";
 
     /** What every page shares, what tells the pages apart, and who is asking for it. */
@@ -88,6 +88,7 @@ final class Templates {
                 %s
                 <meta name="color-scheme" content="light dark">
                 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+                <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
                 <link rel="alternate" type="application/rss+xml" title="%s" href="/feed.xml">
                 <link rel="stylesheet" href="/static/site.css">
                 </head>
@@ -172,7 +173,8 @@ final class Templates {
                 """.formatted(heading, listOrEmpty, pagination, sidebar);
     }
 
-    String articleItem(Article article) {
+    /** An article in a list, dated by the day it was published. */
+    String articleItem(Article article, Instant publishedAt) {
         String excerpt = Html.excerpt(article.content(), EXCERPT_LENGTH);
         StringBuilder meta = new StringBuilder();
         if (article.category() != null) {
@@ -195,7 +197,7 @@ final class Templates {
                 <p class="article-item__meta">%s</p>
                 </div>
                 </li>
-                """.formatted(time("article-item__date", article.updatedAt(), Html.date(article.updatedAt())),
+                """.formatted(time("article-item__date", publishedAt, Html.date(publishedAt)),
                 article.id(), Html.esc(article.title()),
                 excerpt.isEmpty() ? "" : "<p class=\"article-item__excerpt\">" + Html.esc(excerpt) + "</p>", meta);
     }
@@ -278,11 +280,12 @@ final class Templates {
     }
 
     /**
-     * An article with what was said about it. When a comment was refused, draft is what was typed and problem says
-     * why, so that the visitor can change it and send it again.
+     * An article with what was said about it and the articles around it; publishedAt is when it was published and
+     * neighbours comes from {@link #neighbours}. When a comment was refused, draft is what was typed and problem
+     * says why, so that the visitor can change it and send it again.
      */
-    String article(Article article, List<Comment> discussion, long likeCount, boolean liked, Visitor visitor,
-                   String draft, String problem) {
+    String article(Article article, Instant publishedAt, String neighbours, List<Comment> discussion, long likeCount,
+                   boolean liked, Visitor visitor, String draft, String problem) {
         Category category = article.category();
         String crumb = category == null ? "" : "<span class=\"crumbs__sep\" aria-hidden=\"true\">/</span>"
                 + "<a href=\"/category/" + Html.segment(slug(category)) + "\">" + Html.esc(category.name()) + "</a>";
@@ -301,27 +304,66 @@ final class Templates {
                 %s
                 </footer>
                 </article>
+                %s
                 <section class="comments" aria-labelledby="comments-title">
                 <h2 class="comments__title" id="comments-title">评论<span class="comments__count">%d</span></h2>
                 %s
                 %s
                 </section>
                 <nav class="article-nav"><a href="/">%s<span>返回文章列表</span></a></nav>
-                """.formatted(crumb, Html.esc(article.title()), articleMeta(article),
-                Html.body(article.content()), tags, likes(article.id(), likeCount, liked, visitor),
+                """.formatted(crumb, Html.esc(article.title()), articleMeta(article, publishedAt),
+                Html.body(article.content()), tags, likes(article.id(), likeCount, liked, visitor), neighbours,
                 discussion.size(), commentForm(article.id(), visitor, draft, problem), comments, BACK_ICON);
     }
 
-    /** Who wrote the article, when it was last changed, and how long it takes to read. */
-    private static String articleMeta(Article article) {
+    /**
+     * Links to the article published just before this one and the one published just after it. Either is missing at
+     * an end of the blog, and its place is kept so that each stays on its own side.
+     */
+    String neighbours(Article older, Article newer) {
+        if (older == null && newer == null) {
+            return "";
+        }
+        return """
+                <nav class="article-neighbours" aria-label="相邻的文章">
+                %s
+                %s
+                </nav>
+                """.formatted(neighbour(older, "上一篇", "prev"), neighbour(newer, "下一篇", "next"));
+    }
+
+    private static String neighbour(Article article, String direction, String relation) {
+        return article == null ? "<span class=\"neighbour neighbour--none\" aria-hidden=\"true\"></span>"
+                : """
+                <a class="neighbour" href="/article/%d" rel="%s">
+                <span class="neighbour__direction">%s</span>
+                <span class="neighbour__title">%s</span>
+                </a>
+                """.formatted(article.id(), relation, direction, Html.esc(article.title()));
+    }
+
+    /**
+     * Who wrote the article, when it was published, when it was last changed if that was later, and how long it
+     * takes to read.
+     */
+    private static String articleMeta(Article article, Instant publishedAt) {
         StringBuilder out = new StringBuilder("<p class=\"article__meta\"><span class=\"avatar\" aria-hidden=\"true\">")
                 .append(Html.esc(initial(article.authorName()))).append("</span><span>")
                 .append(Html.esc(author(article))).append("</span>");
-        if (article.updatedAt() != null) {
-            out.append("<span class=\"sep\" aria-hidden=\"true\">·</span>")
-                    .append(time("article__time", article.updatedAt(), Html.date(article.updatedAt())));
+        String divider = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+        String publishedDay = publishedAt == null ? null : Html.date(publishedAt);
+        if (publishedDay != null) {
+            out.append(divider).append(time("article__time", publishedAt, "发布于 " + publishedDay));
         }
-        return out.append("<span class=\"sep\" aria-hidden=\"true\">·</span><span>约 ")
+        // A change is named only when it was made after publishing and on a later day: the page shows days, and
+        // an edit on the day of publishing is part of publishing. The last change is often older than the
+        // approval, because an article is written before it is reviewed.
+        String changedDay = article.updatedAt() == null ? null : Html.date(article.updatedAt());
+        if (changedDay != null && (publishedAt == null || article.updatedAt().isAfter(publishedAt))
+                && !changedDay.equals(publishedDay)) {
+            out.append(divider).append(time("article__time", article.updatedAt(), "更新于 " + changedDay));
+        }
+        return out.append(divider).append("<span>约 ")
                 .append(Html.minutes(article.content())).append(" 分钟</span></p>").toString();
     }
 
@@ -400,7 +442,7 @@ final class Templates {
                 <input type="hidden" name="back" value="%s">
                 <div class="field">
                 <label for="username">用户名</label>
-                <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" \
+                <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none"
                 spellcheck="false" required>
                 </div>
                 <div class="field">
@@ -415,13 +457,13 @@ final class Templates {
         return gate("注册", "注册后可以评论，也可以喜欢文章。", "/register", secret, problem, """
                 <div class="field">
                 <label for="username">用户名</label>
-                <input id="username" name="username" type="text" value="%s" autocomplete="username" \
+                <input id="username" name="username" type="text" value="%s" autocomplete="username"
                 autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="username-hint">
                 <p class="field__hint" id="username-hint">2 到 32 个字，以字母或汉字开头。</p>
                 </div>
                 <div class="field">
                 <label for="password">密码</label>
-                <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" \
+                <input id="password" name="password" type="password" autocomplete="new-password" minlength="8"
                 required aria-describedby="password-hint">
                 <p class="field__hint" id="password-hint">至少 8 位。</p>
                 </div>

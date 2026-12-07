@@ -6,6 +6,7 @@ import com.zyproject.jdbc.JdbcArticleRepository;
 import com.zyproject.jdbc.JdbcCategoryRepository;
 import com.zyproject.jdbc.JdbcCommentRepository;
 import com.zyproject.jdbc.JdbcLikeRepository;
+import com.zyproject.jdbc.JdbcReviewEventRepository;
 import com.zyproject.jdbc.JdbcTagRepository;
 import com.zyproject.jdbc.JdbcUserRepository;
 import com.zyproject.service.ArticleService;
@@ -53,7 +54,8 @@ public final class SiteApplication {
         CommentService comments = new CommentService(new JdbcCommentRepository(dataSource));
         LikeService likes = new LikeService(new JdbcLikeRepository(dataSource));
         SitePages pages = new SitePages(siteConfig, articles, comments, likes,
-                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)));
+                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
+                new JdbcReviewEventRepository(dataSource));
         // A restart signs everybody out, because the sessions live in this process's memory.
         Sessions sessions = new Sessions(accounts);
         VisitorActions actions = new VisitorActions(pages, accounts, articles, comments, likes, sessions,

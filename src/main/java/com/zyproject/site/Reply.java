@@ -23,6 +23,11 @@ record Reply(int status, String contentType, byte[] body, String cacheControl, S
         return new Reply(200, contentType, body, "public, max-age=300", null, false, null);
     }
 
+    /** Something a program reads rather than a browser, such as the feed: always read afresh, and by GET or HEAD. */
+    static Reply content(String contentType, byte[] body) {
+        return new Reply(200, contentType, body, "no-cache", null, true, null);
+    }
+
     Reply withCookie(String cookie) {
         return new Reply(status, contentType, body, cacheControl, location, readOnly, cookie);
     }

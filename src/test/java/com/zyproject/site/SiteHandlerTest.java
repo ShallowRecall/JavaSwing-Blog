@@ -1,7 +1,10 @@
 package com.zyproject.site;
 
+import com.zyproject.domain.Article;
+import com.zyproject.domain.ArticleQuery;
 import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.Category;
+import com.zyproject.domain.ReviewDecision;
 import com.zyproject.domain.Tag;
 import com.zyproject.repository.DataAccessException;
 import com.zyproject.service.ArticleService;
@@ -25,6 +28,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.LogManager;
 import java.util.logging.Logger;
@@ -43,6 +47,7 @@ class SiteHandlerTest {
             + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
     private final SiteFakes.Articles articles = new SiteFakes.Articles();
+    private final SiteFakes.ReviewEvents events = new SiteFakes.ReviewEvents();
     private final SiteFakes.Comments comments = new SiteFakes.Comments();
     private final SiteFakes.Likes likes = new SiteFakes.Likes();
     private final List<Category> categories = new ArrayList<>(List.of(NOTES));
@@ -54,9 +59,11 @@ class SiteHandlerTest {
     @BeforeEach
     void start() throws IOException {
         SiteConfig config = new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介");
+        // The approvals a test writes date the articles for the list and for their neighbours, as in the database.
+        articles.log = events;
         server = SiteServer.start(config, 2, SiteWiring.handler(config, new ArticleService(articles),
                 new CommentService(comments), new LikeService(likes),
-                new TaxonomyService(() -> categories, () -> tags), new SiteFakes.Users(), Instant::now));
+                new TaxonomyService(() -> categories, () -> tags), events, new SiteFakes.Users(), Instant::now));
     }
 
     @AfterEach
@@ -79,7 +86,7 @@ class SiteHandlerTest {
         assertFalse(page.contains("草稿标题"));
         assertFalse(page.contains("下线标题"));
         assertEquals(ArticleStatus.PUBLISHED, articles.lastQuery.status());
-        assertEquals("updated_at", articles.lastQuery.sortBy());
+        assertEquals(ArticleQuery.SORT_PUBLISHED, articles.lastQuery.sortBy());
         assertTrue(articles.lastQuery.descending());
         assertTrue(page.contains("<title>测试博客</title>"));
         assertTrue(page.contains("href=\"/article/" + newer + "\""));
@@ -316,6 +323,117 @@ class SiteHandlerTest {
     }
 
     @Test
+    void listsGoByTheTimeAnArticleWasPublishedAndNotByItsLastEdit() throws Exception {
+        // The first was approved first and then edited on a later day, after the second was approved.
+        Instant later = MONDAY.plusSeconds(86_400 + 7_200);
+        long first = published("先发布的文章", MONDAY, MONDAY, later);
+        long second = published("后发布的文章", MONDAY.plusSeconds(60), MONDAY.plusSeconds(60),
+                MONDAY.plusSeconds(120));
+        published("当天又改过的文章", MONDAY.plusSeconds(120), MONDAY.plusSeconds(120), MONDAY.plusSeconds(600));
+
+        String home = body("/");
+
+        assertTrue(home.indexOf("后发布的文章") < home.indexOf("先发布的文章"));
+        assertTrue(home.contains("<time class=\"article-item__date\" datetime=\"" + MONDAY.plusSeconds(60)
+                + "\">" + Html.date(MONDAY.plusSeconds(60)) + "</time>"));
+        String page = body("/article/" + first);
+        assertTrue(page.contains("<time class=\"article__time\" datetime=\"" + MONDAY + "\">发布于 "
+                + Html.date(MONDAY) + "</time>"));
+        assertTrue(page.contains("更新于 " + Html.date(later)));
+        // A change made on the day of the approval was part of publishing, so it is not named.
+        String sameDay = body("/article/" + second) + body("/article/" + (second + 1));
+        assertTrue(sameDay.contains("发布于 " + Html.date(MONDAY.plusSeconds(60))));
+        assertFalse(sameDay.contains("更新于"));
+    }
+
+    @Test
+    void anArticleLinksToTheArticlesPublishedAroundIt() throws Exception {
+        long oldest = articles.add(ArticleStatus.PUBLISHED, "最早的文章", "内容", NOTES, MONDAY);
+        articles.add(ArticleStatus.DRAFT, "草稿标题", "内容", NOTES, MONDAY.plusSeconds(30));
+        long middle = articles.add(ArticleStatus.PUBLISHED, "居中的文章", "内容", NOTES, MONDAY.plusSeconds(3_600));
+        long newest = articles.add(ArticleStatus.PUBLISHED, "最新的文章", "内容", NOTES, MONDAY.plusSeconds(7_200));
+
+        String page = body("/article/" + middle);
+
+        assertTrue(page.contains("<nav class=\"article-neighbours\" aria-label=\"相邻的文章\">"));
+        assertTrue(page.contains("<a class=\"neighbour\" href=\"/article/" + oldest + "\" rel=\"prev\">"));
+        assertTrue(page.contains("<span class=\"neighbour__direction\">上一篇</span>"));
+        assertTrue(page.contains("<a class=\"neighbour\" href=\"/article/" + newest + "\" rel=\"next\">"));
+        assertTrue(page.contains("<span class=\"neighbour__direction\">下一篇</span>"));
+        // At an end of the blog the missing neighbour keeps its place, and the other one stays on its side.
+        String first = body("/article/" + oldest);
+        assertTrue(first.contains("<span class=\"neighbour neighbour--none\" aria-hidden=\"true\"></span>"));
+        assertTrue(first.contains("href=\"/article/" + middle + "\" rel=\"next\">"));
+        assertFalse(first.contains("rel=\"prev\""));
+        String last = body("/article/" + newest);
+        assertTrue(last.contains("href=\"/article/" + middle + "\" rel=\"prev\">"));
+        assertFalse(last.contains("rel=\"next\""));
+        assertFalse((first + last).contains("草稿标题"));
+        // Alone, an article has nothing to link to.
+        articles.rows.remove(newest);
+        articles.rows.remove(middle);
+        assertFalse(body("/article/" + oldest).contains("article-neighbours"));
+    }
+
+    /** An article with the times of its creation, its approval, and its last change, as the tables would hold them. */
+    private long published(String title, Instant createdAt, Instant approvedAt, Instant updatedAt) {
+        long id = articles.add(ArticleStatus.PUBLISHED, title, "内容", NOTES, updatedAt, JAVA);
+        articles.rows.put(id, new Article(id, 1, "作者", title, "内容", ArticleStatus.PUBLISHED, NOTES, Set.of(JAVA),
+                createdAt, updatedAt));
+        events.add(id, ReviewDecision.APPROVED, approvedAt);
+        return id;
+    }
+
+    @Test
+    void theFeedCarriesTheNewestArticlesWithTheWholeAddressOfTheSite() throws Exception {
+        articles.add(ArticleStatus.PUBLISHED, "较早的文章", "第一段", NOTES, MONDAY, JAVA);
+        articles.add(ArticleStatus.DRAFT, "草稿标题", "内容", NOTES, MONDAY.plusSeconds(60));
+        long newest = articles.add(ArticleStatus.PUBLISHED, "最新 & 最好", "第二段", NOTES, MONDAY.plusSeconds(3_600),
+                JAVA);
+
+        HttpResponse<String> feed = get("GET", "/feed.xml");
+        String xml = feed.body();
+        String site = "http://127.0.0.1:" + server.port();
+
+        assertEquals(200, feed.statusCode());
+        assertEquals("application/rss+xml; charset=utf-8", feed.headers().firstValue("Content-Type").orElse(""));
+        assertEquals("no-cache", feed.headers().firstValue("Cache-Control").orElse(""));
+        assertEquals("GET, HEAD", feed.headers().firstValue("Allow").orElse(""));
+        assertTrue(xml.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\""));
+        assertTrue(xml.contains("<title>测试博客</title>\n<link>" + site + "/</link>\n<description>一句话简介</description>"));
+        assertTrue(xml.contains("<atom:link href=\"" + site + "/feed.xml\" rel=\"self\""));
+        assertTrue(xml.contains("<title>最新 &amp; 最好</title>\n<link>" + site + "/article/" + newest + "</link>"));
+        assertFalse(xml.contains("草稿标题"));
+        assertTrue(xml.indexOf("最新 &amp; 最好") < xml.indexOf("较早的文章"));
+        // The head of the feed carries the same headers and none of the text.
+        HttpResponse<String> head = get("HEAD", "/feed.xml");
+        assertEquals(200, head.statusCode());
+        assertEquals("", head.body());
+        assertEquals(feed.headers().firstValue("Content-Type"), head.headers().firstValue("Content-Type"));
+    }
+
+    @Test
+    void theFeedNamesTheHostThatWasAskedForWhenItIsOne() throws Exception {
+        articles.add(ArticleStatus.PUBLISHED, "标题", "内容", NOTES, MONDAY);
+
+        // A feed reader follows links without a page to resolve them against, so they carry the public name.
+        assertTrue(askedWithHost("blog.example:8080").contains("\n<link>http://blog.example:8080/</link>\n"));
+        assertTrue(askedWithHost("blog.example:8080").contains("href=\"http://blog.example:8080/feed.xml\""));
+        assertTrue(askedWithHost("[::1]:8443").contains("\n<link>http://[::1]:8443/</link>\n"));
+        // A host that makes no names is not repeated in the feed; the address the site listens on stands in.
+        assertTrue(askedWithHost("exa<mple.com").contains("\n<link>http://127.0.0.1:" + server.port() + "/</link>\n"));
+    }
+
+    private String askedWithHost(String host) throws IOException {
+        try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.port())) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream().write(("GET /feed.xml HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+                    .getBytes(StandardCharsets.ISO_8859_1));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
     void unknownAddressesAreANotFoundPage() throws Exception {
         for (String path : List.of("/nope", "/article/", "/article/abc", "/article/12x",
                 "/article/99999999999999999999", "/static/nothing.css", "/category/")) {
@@ -335,6 +453,15 @@ class SiteHandlerTest {
         assertEquals("public, max-age=300", stylesheet.headers().firstValue("Cache-Control").orElse(""));
         assertTrue(stylesheet.body().contains("--accent"));
         assertEquals("image/svg+xml", get("GET", "/favicon.svg").headers().firstValue("Content-Type").orElse(""));
+        // Chrome asks for /favicon.ico on every page whatever the page says, so it gets the picture.
+        for (String path : List.of("/favicon.ico", "/favicon.png")) {
+            HttpResponse<byte[]> icon = client.send(HttpRequest.newBuilder(URI.create(server.url() + path)).GET()
+                    .build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, icon.statusCode(), path);
+            assertEquals("image/png", icon.headers().firstValue("Content-Type").orElse(""), path);
+            assertEquals("PNG", new String(icon.body(), 1, 3, StandardCharsets.US_ASCII), path);
+        }
+        assertTrue(get("GET", "/").body().contains("href=\"/favicon.png\" type=\"image/png\""));
     }
 
     @Test

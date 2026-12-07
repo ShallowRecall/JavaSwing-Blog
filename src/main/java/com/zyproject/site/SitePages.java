@@ -9,19 +9,26 @@ import com.zyproject.domain.Tag;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.CommentService;
 import com.zyproject.service.LikeService;
+import com.zyproject.repository.ReviewEventRepository;
 import com.zyproject.service.TaxonomyService;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
 /**
  * The pages a visitor can open. Everything is read through the services, so only published articles appear, and an
- * article that is not published is reported as missing.
+ * article that is not published is reported as missing. Lists, the feed, and the neighbours of an article all go
+ * by the time an article was published, so editing an old article does not move it.
  */
 public final class SitePages {
     static final int PAGE_SIZE = 10;
+    static final int FEED_SIZE = 20;
     private static final int KEYWORD_LIMIT = 100;
     private static final String SEARCH = "搜索";
 
@@ -30,15 +37,17 @@ public final class SitePages {
     private final CommentService comments;
     private final LikeService likes;
     private final TaxonomyService taxonomy;
+    private final ReviewEventRepository reviewEvents;
     private final Templates templates = new Templates();
 
     public SitePages(SiteConfig config, ArticleService articles, CommentService comments, LikeService likes,
-                     TaxonomyService taxonomy) {
+                     TaxonomyService taxonomy, ReviewEventRepository reviewEvents) {
         this.config = config;
         this.articles = articles;
         this.comments = comments;
         this.likes = likes;
         this.taxonomy = taxonomy;
+        this.reviewEvents = reviewEvents;
     }
 
     public String home(Visitor visitor, int page) {
@@ -85,7 +94,7 @@ public final class SitePages {
         return article(visitor, id, "", "");
     }
 
-    /** The article with what was said about it; see {@link Templates#article}. */
+    /** The article with what was said about it and what comes around it; see {@link Templates#article}. */
     String article(Visitor visitor, long id, String draft, String problem) {
         Article article = articles.findPublished(id);
         List<Category> categories = taxonomy.categories();
@@ -93,9 +102,18 @@ public final class SitePages {
         List<Comment> discussion = comments.list(id);
         long count = likes.count(id);
         boolean liked = visitor.signedIn() && likes.hasLiked(visitor.user(), id);
-        String body = templates.article(article, discussion, count, liked, visitor, draft, problem);
+        String body = templates.article(article, publishedOf(List.of(article)).get(article.id()),
+                templates.neighbours(articles.findNeighbour(id, false).orElse(null),
+                        articles.findNeighbour(id, true).orElse(null)),
+                discussion, count, liked, visitor, draft, problem);
         return templates.document(new Templates.Frame(config.title(), article.title() + " · " + config.title(),
                 Html.excerpt(article.content(), 160), "", categories, null, visitor), body);
+    }
+
+    /** The newest articles as a feed; see {@link Feed}. siteUrl is where the site is, without a slash at the end. */
+    public String feed(String siteUrl) {
+        List<Article> latest = articles.findPage(newest(1, FEED_SIZE), null).items();
+        return Feed.xml(siteUrl, config.title(), config.description(), latest, publishedOf(latest));
     }
 
     /** The error page reads nothing but the account of whoever asks, so it can be built while the database is down. */
@@ -121,11 +139,12 @@ public final class SitePages {
     }
 
     /**
-     * A list of published articles, newest first. Every list is read as by someone without a role, so the service
-     * keeps every other status out whatever the query asks for.
+     * A list of published articles, the latest published first. Every list is read as by someone without a role,
+     * so the service keeps every other status out whatever the query asks for.
      */
     private String listing(Visitor visitor, List<Category> categories, Listing listing) {
         PageResult<Article> result = articles.findPage(listing.query(), null);
+        Map<Long, Instant> published = publishedOf(result.items());
         boolean search = listing.eyebrow().equals(SEARCH);
         String title = listing.home() ? config.title() : listing.heading() + " · " + config.title();
         String activeHref = listing.home() ? "/"
@@ -136,15 +155,16 @@ public final class SitePages {
                 search ? listing.query().keyword() : "", categories, activeHref, visitor);
         return templates.document(frame, templates.feed(
                 templates.pageHeading(listing.eyebrow(), listing.heading(), listing.lead(), count),
-                listOrEmpty(result, listing), templates.pagination(result.page(), result.totalPages(), listing.pagePrefix()),
+                listOrEmpty(result, listing, published),
+                templates.pagination(result.page(), result.totalPages(), listing.pagePrefix()),
                 templates.sidebar(categories, listing.category(), taxonomy.tags())));
     }
 
-    private String listOrEmpty(PageResult<Article> result, Listing listing) {
+    private String listOrEmpty(PageResult<Article> result, Listing listing, Map<Long, Instant> published) {
         if (!result.items().isEmpty()) {
             StringBuilder items = new StringBuilder("<ol class=\"article-list\">");
             for (Article article : result.items()) {
-                items.append(templates.articleItem(article));
+                items.append(templates.articleItem(article, published.get(article.id())));
             }
             return items.append("</ol>").toString();
         }
@@ -155,7 +175,25 @@ public final class SitePages {
     }
 
     private static ArticleQuery pageQuery(int page, Long categoryId, String tag, String keyword) {
-        return new ArticleQuery(keyword, null, categoryId, tag, null, page, PAGE_SIZE, "updated_at", true);
+        return new ArticleQuery(keyword, null, categoryId, tag, null, page, PAGE_SIZE, ArticleQuery.SORT_PUBLISHED,
+                true);
+    }
+
+    private static ArticleQuery newest(int page, int size) {
+        return new ArticleQuery("", null, null, "", null, page, size, ArticleQuery.SORT_PUBLISHED, true);
+    }
+
+    /**
+     * When each article was published: the time of its first approval or, for one that was never approved, its
+     * creation. That is the time the lists, the feed, and the neighbours are ordered by.
+     */
+    private Map<Long, Instant> publishedOf(Collection<Article> shown) {
+        Map<Long, Instant> published = new HashMap<>();
+        for (Article article : shown) {
+            published.put(article.id(), article.createdAt());
+        }
+        published.putAll(reviewEvents.firstApprovals(shown.stream().map(Article::id).toList()));
+        return published;
     }
 
     /**

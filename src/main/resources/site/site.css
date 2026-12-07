@@ -1003,6 +1003,61 @@ a.chip:hover {
   font-size: 15px;
 }
 
+/* The articles around one article */
+
+.article-neighbours {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 760px;
+  margin: 16px auto 0;
+}
+
+.neighbour {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  transition: border-color 0.15s ease-out;
+}
+
+.neighbour:hover,
+.neighbour:focus-visible {
+  border-color: var(--accent);
+}
+
+.neighbour__direction {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.neighbour__title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.article-neighbours > :last-child {
+  align-items: flex-end;
+  text-align: right;
+}
+
+/* Where an article has no neighbour on one side, its place is kept without drawing a box around nothing. */
+.neighbour--none {
+  border: 0;
+  background: none;
+}
+
 /* Forms */
 
 .gate {
@@ -1227,6 +1282,19 @@ a.chip:hover {
     padding: 12px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .article-neighbours {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .article-neighbours > :last-child {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .neighbour--none {
+    display: none;
   }
 }
 

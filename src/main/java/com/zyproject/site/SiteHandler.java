@@ -26,6 +26,8 @@ public final class SiteHandler implements HttpHandler {
     private static final String CONTENT_POLICY = "default-src 'none'; style-src 'self'; img-src 'self' https; "
             + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
     private static final Pattern ADDRESS = Pattern.compile("[0-9a-fA-F:.]{2,45}");
+    /** The name a browser asks for: a host name, an address in brackets, and a port. */
+    private static final Pattern HOST = Pattern.compile("(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+])(?::[0-9]{1,5})?");
     /** How long, in seconds, the secret of the forms for signing in and up stays in its cookie. */
     private static final long FORM_SECRET_AGE = 86_400;
 
@@ -95,8 +97,15 @@ public final class SiteHandler implements HttpHandler {
         if (path.equals("/static/site.css")) {
             return assets.stylesheet();
         }
+        // Chrome asks for /favicon.ico whatever the page says, so it is answered with the picture too.
+        if (path.equals("/favicon.ico") || path.equals("/favicon.png")) {
+            return assets.picture();
+        }
         if (path.equals("/favicon.svg")) {
-            return assets.icon();
+            return assets.drawing();
+        }
+        if (path.equals("/feed.xml")) {
+            return Reply.content(Feed.TYPE, pages.feed(siteUrl(exchange)).getBytes(StandardCharsets.UTF_8));
         }
         int page = page(query);
         if (path.startsWith("/category/")) {
@@ -125,6 +134,19 @@ public final class SiteHandler implements HttpHandler {
         String html = path.equals("/login") ? pages.signIn(secret, back, "") : pages.signUp(secret, "", "");
         return Reply.page(200, html)
                 .withCookie(Cookies.set(Tokens.COOKIE, secret, FORM_SECRET_AGE, secure(exchange)));
+    }
+
+    /**
+     * Where the site is, as the request names it: the host that was asked for and the scheme it came over. The
+     * feed needs the whole address, because its links are read by a program that has no page to resolve them
+     * against. A host that is not one falls back to the address the site listens on.
+     */
+    private String siteUrl(HttpExchange exchange) {
+        String host = exchange.getRequestHeaders().getFirst("Host");
+        if (host == null || !HOST.matcher(host).matches()) {
+            return config.url(exchange.getLocalAddress().getPort());
+        }
+        return (secure(exchange) ? "https://" : "http://") + host;
     }
 
     /** Who is asking: the account of the session cookie while it is still good, and else a stranger. */

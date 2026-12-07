@@ -12,20 +12,20 @@ import java.time.Instant;
  * Changes the time the database gave a row, so that a test can spread its rows over days instead of waiting for
  * the clock. The database keeps whole seconds and gives a time back as it was given.
  */
-final class StoredTimes {
+public final class StoredTimes {
     private StoredTimes() {
     }
 
-    static void articleCreatedAt(long articleId, Instant time) {
+    public static void articleCreatedAt(long articleId, Instant time) {
         store("update articles set created_at=? where id=?", time, articleId);
     }
 
-    static void articleUpdatedAt(long articleId, Instant time) {
+    public static void articleUpdatedAt(long articleId, Instant time) {
         store("update articles set updated_at=? where id=?", time, articleId);
     }
 
     /** The event an article got last is the one its latest review wrote. */
-    static void lastEventCreatedAt(long articleId, Instant time) {
+    public static void lastEventCreatedAt(long articleId, Instant time) {
         // MySQL refuses a subquery on the table being updated unless a derived table stands between the two.
         store("update article_review_events set created_at=? where id=(select id from (select max(id) as id "
                 + "from article_review_events where article_id=?) as last)", time, articleId);

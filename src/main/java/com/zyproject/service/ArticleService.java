@@ -9,6 +9,7 @@ import com.zyproject.domain.User;
 import com.zyproject.repository.ArticleRepository;
 
 import java.util.EnumSet;
+import java.util.Optional;
 import java.util.Set;
 
 public final class ArticleService {
@@ -40,6 +41,14 @@ public final class ArticleService {
             throw new NotFoundException("文章不存在");
         }
         return article;
+    }
+
+    /**
+     * The published article published just after ({@code newer}) or just before the given one, which only a
+     * published article ever has; see {@link ArticleRepository#findNeighbour}.
+     */
+    public Optional<Article> findNeighbour(long articleId, boolean newer) {
+        return articles.findNeighbour(articleId, newer);
     }
 
     public boolean canEdit(User viewer, Article article) {

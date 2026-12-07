@@ -4,6 +4,7 @@ import com.zyproject.TestDatabase;
 import com.zyproject.domain.Article;
 import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.Category;
+import com.zyproject.domain.ReviewDecision;
 import com.zyproject.domain.Role;
 import com.zyproject.domain.Tag;
 import com.zyproject.domain.User;
@@ -11,11 +12,15 @@ import com.zyproject.jdbc.JdbcArticleRepository;
 import com.zyproject.jdbc.JdbcCategoryRepository;
 import com.zyproject.jdbc.JdbcCommentRepository;
 import com.zyproject.jdbc.JdbcLikeRepository;
+import com.zyproject.jdbc.JdbcReviewEventRepository;
 import com.zyproject.jdbc.JdbcTagRepository;
 import com.zyproject.jdbc.JdbcUserRepository;
+import com.zyproject.jdbc.StoredTimes;
+import com.zyproject.repository.ArticleRepository;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.CommentService;
 import com.zyproject.service.LikeService;
+import com.zyproject.service.ModerationService;
 import com.zyproject.service.TaxonomyService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -27,6 +32,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -53,7 +60,7 @@ class SiteIT {
                 new CommentService(new JdbcCommentRepository(dataSource)),
                 new LikeService(new JdbcLikeRepository(dataSource)),
                 new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
-                new JdbcUserRepository(dataSource), Instant::now);
+                new JdbcReviewEventRepository(dataSource), new JdbcUserRepository(dataSource), Instant::now);
         try (SiteServer server = SiteServer.start(config, 2, handler)) {
             HttpClient client = HttpClient.newHttpClient();
             String home = get(client, server, "/");
@@ -92,7 +99,7 @@ class SiteIT {
                 new CommentService(new JdbcCommentRepository(dataSource)),
                 new LikeService(new JdbcLikeRepository(dataSource)),
                 new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
-                new JdbcUserRepository(dataSource), Instant::now);
+                new JdbcReviewEventRepository(dataSource), new JdbcUserRepository(dataSource), Instant::now);
         try (SiteServer server = SiteServer.start(config, 2, handler)) {
             Browser browser = new Browser().visits(server);
 
@@ -139,6 +146,69 @@ class SiteIT {
             assertEquals(400, again.statusCode());
             assertTrue(again.body().contains("这个用户名已经被用了"));
         }
+    }
+
+    @Test
+    void theSiteOrdersAndLinksArticlesByTheTimeTheyWerePublished() throws Exception {
+        DataSource dataSource = TestDatabase.dataSource();
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        ArticleRepository store = TestDatabase.articles();
+        ArticleService articles = new ArticleService(store);
+        ModerationService moderation = new ModerationService(store, TestDatabase.reviewEvents());
+        Category category = TestDatabase.categories().findAll().get(0);
+        // Both titles share a word no other article has, so that a search lists exactly these two.
+        Article first = approved(articles, moderation, author, admin, "先发布的次序样本文章", category);
+        Article second = approved(articles, moderation, author, admin, "后发布的次序样本文章", category);
+        // Two days in a week no other test publishes in, so that nothing else lies between the two. The first
+        // article was edited a day after the second was approved.
+        Instant firstDay = Instant.parse("2001-02-05T08:00:00Z");
+        Instant secondDay = firstDay.plusSeconds(86_400);
+        StoredTimes.articleCreatedAt(first.id(), firstDay.minusSeconds(3_600));
+        StoredTimes.lastEventCreatedAt(first.id(), firstDay);
+        StoredTimes.articleUpdatedAt(first.id(), secondDay.plusSeconds(7_200));
+        StoredTimes.articleCreatedAt(second.id(), secondDay.minusSeconds(3_600));
+        StoredTimes.lastEventCreatedAt(second.id(), secondDay);
+        StoredTimes.articleUpdatedAt(second.id(), secondDay.plusSeconds(60));
+
+        SiteConfig config = new SiteConfig("127.0.0.1", 0, "博客", "简介");
+        SiteHandler handler = SiteWiring.handler(config, new ArticleService(new JdbcArticleRepository(dataSource)),
+                new CommentService(new JdbcCommentRepository(dataSource)),
+                new LikeService(new JdbcLikeRepository(dataSource)),
+                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
+                new JdbcReviewEventRepository(dataSource), new JdbcUserRepository(dataSource), Instant::now);
+        try (SiteServer server = SiteServer.start(config, 2, handler)) {
+            HttpClient client = HttpClient.newHttpClient();
+
+            String home = get(client, server, "/search?q=" + Html.query("次序样本"));
+
+            assertTrue(home.indexOf("后发布的次序样本文章") < home.indexOf("先发布的次序样本文章"), home);
+            String page = get(client, server, "/article/" + first.id());
+            assertTrue(page.contains("发布于 " + Html.date(firstDay)));
+            assertTrue(page.contains("更新于 " + Html.date(secondDay.plusSeconds(7_200))));
+            assertTrue(page.contains("href=\"/article/" + second.id() + "\" rel=\"next\">"));
+            String next = get(client, server, "/article/" + second.id());
+            assertTrue(next.contains("href=\"/article/" + first.id() + "\" rel=\"prev\">"));
+            assertFalse(next.contains("更新于"));
+            // The feed opens with the article the home page opens with, each linked by the address the browser used.
+            String landing = get(client, server, "/");
+            String feed = get(client, server, "/feed.xml");
+            String firstListed = "<h2 class=\"article-item__title\"><a href=\"/article/(\\d+)\">";
+            String firstFed = "(?s).*?<item>\\s*<title>[^<]*</title>\\s*<link>([^<]*)</link>.*";
+            Matcher listed = Pattern.compile(firstListed).matcher(landing);
+            assertTrue(listed.find(), landing);
+            assertEquals("http://127.0.0.1:" + server.port() + "/article/" + listed.group(1),
+                    feed.replaceFirst(firstFed, "$1"));
+        }
+    }
+
+    /** An article written, submitted, and approved the way the desktop client does it. */
+    private static Article approved(ArticleService articles, ModerationService moderation, User author, User admin,
+                                    String title, Category category) {
+        Article draft = articles.save(author, new Article(0, author.id(), title, "正文", ArticleStatus.DRAFT,
+                category, Set.of(), null, null));
+        articles.submitForReview(author, draft.id());
+        return moderation.review(admin, draft.id(), ReviewDecision.APPROVED, "可以发布");
     }
 
     private static String get(HttpClient client, SiteServer server, String path) throws Exception {

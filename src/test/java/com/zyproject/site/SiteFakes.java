@@ -41,6 +41,8 @@ final class SiteFakes {
         final Map<Long, Article> rows = new LinkedHashMap<>();
         ArticleQuery lastQuery;
         RuntimeException failure;
+        /** The review log a test fills in, if any. Without one every article was published when it was created. */
+        ReviewEvents log;
 
         long add(ArticleStatus status, String title, String content, Category category, Instant updated, Tag... tags) {
             long id = rows.size() + 1L;
@@ -59,11 +61,12 @@ final class SiteFakes {
         public PageResult<Article> search(ArticleQuery query) {
             failIfAsked();
             lastQuery = query;
-            Comparator<Article> order = switch (query.sortBy()) {
+            Comparator<Article> order = (switch (query.sortBy()) {
                 case "title" -> Comparator.comparing(Article::title);
                 case "updated_at" -> Comparator.comparing(Article::updatedAt);
+                case ArticleQuery.SORT_PUBLISHED -> Comparator.comparing(this::publishedAt);
                 default -> Comparator.comparing(Article::createdAt);
-            };
+            }).thenComparing(Article::id);
             if (query.descending()) {
                 order = order.reversed();
             }
@@ -88,9 +91,8 @@ final class SiteFakes {
             if (given == null || given.status() != ArticleStatus.PUBLISHED) {
                 return Optional.empty();
             }
-            // These rows have no review events, so each one was published when it was created.
             List<Article> published = rows.values().stream().filter(a -> a.status() == ArticleStatus.PUBLISHED)
-                    .sorted(Comparator.comparing(Article::createdAt).thenComparing(Article::id)).toList();
+                    .sorted(Comparator.comparing(this::publishedAt).thenComparing(Article::id)).toList();
             int position = published.indexOf(given);
             int neighbour = newer ? position + 1 : position - 1;
             return neighbour < 0 || neighbour >= published.size() ? Optional.empty()
@@ -110,6 +112,12 @@ final class SiteFakes {
         @Override
         public boolean updateStatus(long articleId, ArticleStatus expected, ArticleStatus next) {
             throw new UnsupportedOperationException();
+        }
+
+        /** When an article was published: its first approval, or its creation when it was never approved. */
+        Instant publishedAt(Article article) {
+            return log == null ? article.createdAt()
+                    : log.firstApprovals(List.of(article.id())).getOrDefault(article.id(), article.createdAt());
         }
 
         private void failIfAsked() {
