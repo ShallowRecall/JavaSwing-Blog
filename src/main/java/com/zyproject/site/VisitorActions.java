@@ -261,7 +261,7 @@ public final class VisitorActions {
 
     private String subject() {
         // A title is written by whoever runs the site, and a header must not be broken into two by it.
-        return ("确认你在「" + config.title() + "」的邮箱").replaceAll("[\\r\\n]", " ");
+        return ("确认你在「" + config.title() + "」的邮箱").replaceAll("[\\r\\n]+", " ");
     }
 
     /**

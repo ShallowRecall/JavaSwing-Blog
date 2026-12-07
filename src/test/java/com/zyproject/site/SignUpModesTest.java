@@ -63,9 +63,12 @@ class SignUpModesTest {
 
     /** Starts the site in the mode, over what an earlier start left behind, as a restart does. */
     private void start(SignUpMode mode, boolean behindAProxy) throws IOException {
-        SiteConfig config = new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", behindAProxy,
+        start(new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", behindAProxy,
                 behindAProxy ? List.of(AddressRange.parse("127.0.0.1")) : List.of(), mode,
-                mode == SignUpMode.VERIFIED ? WHERE : "");
+                mode == SignUpMode.VERIFIED ? WHERE : ""));
+    }
+
+    private void start(SiteConfig config) throws IOException {
         server = SiteServer.start(config, 2, Duration.ofSeconds(5),
                 SiteWiring.handler(config, new ArticleService(articles), new CommentService(comments),
                         new LikeService(likes), new TaxonomyService(List::of, List::of),
@@ -486,10 +489,28 @@ class SignUpModesTest {
 
     /** Starts the site in the mode in place of the one that ran, as a restart with another setting does. */
     private void restart(SignUpMode mode) throws IOException {
+        restart(new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", false, List.of(), mode,
+                mode == SignUpMode.VERIFIED ? WHERE : ""));
+    }
+
+    private void restart(SiteConfig config) throws IOException {
         if (server != null) {
             server.close();
         }
-        start(mode);
+        start(config);
+    }
+
+    @Test
+    void aTitleThatRunsOverTwoLinesStaysOnOneInTheSubjectOfALetter() throws Exception {
+        restart(new SiteConfig("127.0.0.1", 0, " 第一行\r\n第二行 ", "一句话简介", false, List.of(), SignUpMode.VERIFIED,
+                WHERE));
+
+        signUp("reader", ADDRESS);
+
+        SiteFakes.Letters.Letter letter = letters.sent.get(0);
+        assertEquals("确认你在「第一行 第二行」的邮箱", letter.subject());
+        // The words of the letter keep the title as they were written; only a header has to stay on one line.
+        assertTrue(letter.text().contains("有人用这个邮箱在「第一行\r\n第二行」注册了账号 reader。"), letter.text());
     }
 
     private HttpResponse<String> signUp(String username, String email) throws Exception {
