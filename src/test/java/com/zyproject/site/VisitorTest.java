@@ -434,6 +434,10 @@ class VisitorTest {
 
         // The count of sign-ups is kept for the address the proxy names, so another one starts afresh.
         assertEquals(429, sixth.statusCode());
+        // A proxy adds the address it saw to whatever the visitor claimed, and only that last one counts.
+        browser.forwardedFor = "192.0.2.1, 203.0.113.9";
+
+        assertEquals(429, browser.signUp("reader6", SECRET, SECRET).statusCode());
         browser.forwardedFor = "198.51.100.7";
 
         assertEquals(303, browser.signUp("reader6", SECRET, SECRET).statusCode());

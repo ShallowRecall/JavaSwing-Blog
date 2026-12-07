@@ -1,0 +1,10 @@
+# The public blog behind Caddy, which answers HTTPS for the domain and passes each request on to the site on this
+# machine. Replace example.com with your domain: Caddy gets a certificate for it on its own. Start the site with
+# BLOG_SITE_TRUST_PROXY=true, then run: caddy run --config deploy/Caddyfile
+example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8080 {
+        # The site is told only the address this proxy saw, never one the visitor claims on the way in.
+        header_up X-Forwarded-For {remote_host}
+    }
+}

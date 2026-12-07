@@ -169,7 +169,8 @@ public final class SiteHandler implements HttpHandler {
 
     /**
      * Where the request came from. A reverse proxy is believed about it only when it is trusted, and then only
-     * when what it says has the shape of an address.
+     * on the last address it names: a proxy adds the address it saw itself to what it was given, so the last one
+     * is the only one that no visitor chose.
      */
     private String clientAddress(HttpExchange exchange) {
         String peer = exchange.getRemoteAddress().getAddress().getHostAddress();
@@ -177,8 +178,8 @@ public final class SiteHandler implements HttpHandler {
         if (forwarded == null) {
             return peer;
         }
-        String first = forwarded.split(",", 2)[0].strip();
-        return ADDRESS.matcher(first).matches() ? first : peer;
+        String nearest = forwarded.substring(forwarded.lastIndexOf(',') + 1).strip();
+        return ADDRESS.matcher(nearest).matches() ? nearest : peer;
     }
 
     /** Whether the request came encrypted: straight in, or through a trusted proxy that says it did. */
@@ -188,7 +189,7 @@ public final class SiteHandler implements HttpHandler {
             return true;
         }
         String forwarded = config.trustProxy() ? exchange.getRequestHeaders().getFirst("X-Forwarded-Proto") : null;
-        return forwarded != null && forwarded.split(",", 2)[0].strip().equalsIgnoreCase("https");
+        return forwarded != null && forwarded.substring(forwarded.lastIndexOf(',') + 1).strip().equalsIgnoreCase("https");
     }
 
     /** GET and HEAD carry no body, so one that is promised is not from a browser opening a page. */
