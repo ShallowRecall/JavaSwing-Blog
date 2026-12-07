@@ -5,14 +5,24 @@ import com.zyproject.config.Settings;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Where the public site listens, what it is called, and whether a reverse proxy in front of it is believed about
- * where each request comes from, and which proxies may stand in front of that one. Each value comes from its
- * blog.site.* system property, then its BLOG_SITE_* environment variable, and then the default.
+ * Where the public site listens, what it is called, whether a reverse proxy in front of it is believed about
+ * where each request comes from, which proxies may stand in front of that one, who may make an account, and
+ * where visitors reach the site. Each value comes from its blog.site.* system property, then its BLOG_SITE_*
+ * environment variable, and then the default.
  */
 public record SiteConfig(String bindAddress, int port, String title, String description, boolean trustProxy,
-                         List<AddressRange> trustedProxies) {
+                         List<AddressRange> trustedProxies, SignUpMode signUp, String publicUrl) {
+    /**
+     * An address visitors reach a site at, and nothing more: a scheme, a host, and a port. No user, no path and
+     * no query, because it is the first part of a link and not a page.
+     */
+    private static final Pattern ORIGIN = Pattern.compile(
+            "(?:https?://)(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+])(?::([0-9]{1,5}))?");
+
     public SiteConfig {
         if (bindAddress == null || bindAddress.isBlank()) {
             throw new IllegalArgumentException("bindAddress is required");
@@ -23,6 +33,28 @@ public record SiteConfig(String bindAddress, int port, String title, String desc
         title = title == null || title.isBlank() ? "JavaSwing Blog" : title.strip();
         description = description == null ? "" : description.strip();
         trustedProxies = trustedProxies == null ? List.of() : List.copyOf(trustedProxies);
+        signUp = signUp == null ? SignUpMode.OPEN : signUp;
+        publicUrl = publicUrl == null ? "" : publicUrl.strip().replaceAll("/+$", "");
+        Matcher origin = ORIGIN.matcher(publicUrl);
+        if (!publicUrl.isEmpty() && (!origin.matches() || portTooLarge(origin.group(1)))) {
+            throw new IllegalArgumentException("Invalid configuration: blog.site.url (or BLOG_SITE_URL) is not the "
+                    + "whole address visitors reach the site at, such as https://blog.example.com: \"" + shown(publicUrl)
+                    + "\"");
+        }
+    }
+
+    /**
+     * The address as it may be repeated in a message. What stands before an @ in it may be a name and a secret,
+     * which then stays out.
+     */
+    private static String shown(String address) {
+        int scheme = address.indexOf("://");
+        int at = address.lastIndexOf('@');
+        return scheme < 0 || at < scheme ? address : address.substring(0, scheme + 3) + "…" + address.substring(at);
+    }
+
+    private static boolean portTooLarge(String port) {
+        return port != null && Integer.parseInt(port) > 65535;
     }
 
     /** A site reached directly: nobody is in front of it who could be believed about where a request comes from. */
@@ -33,6 +65,18 @@ public record SiteConfig(String bindAddress, int port, String title, String desc
     /** A site behind one trusted proxy, which nothing stands in front of. */
     public SiteConfig(String bindAddress, int port, String title, String description, boolean trustProxy) {
         this(bindAddress, port, title, description, trustProxy, List.of());
+    }
+
+    /** A site where anybody may make an account, as {@link SignUpMode#OPEN} says. */
+    public SiteConfig(String bindAddress, int port, String title, String description, boolean trustProxy,
+                      List<AddressRange> trustedProxies) {
+        this(bindAddress, port, title, description, trustProxy, trustedProxies, SignUpMode.OPEN);
+    }
+
+    /** A site that sends no letters, so that nobody has to say where the visitors reach it. */
+    public SiteConfig(String bindAddress, int port, String title, String description, boolean trustProxy,
+                      List<AddressRange> trustedProxies, SignUpMode signUp) {
+        this(bindAddress, port, title, description, trustProxy, trustedProxies, signUp, "");
     }
 
     public static SiteConfig fromSystemProperties() {
@@ -49,7 +93,37 @@ public record SiteConfig(String bindAddress, int port, String title, String desc
                 Settings.value(properties, environment, "blog.site.description", "BLOG_SITE_DESCRIPTION",
                         "记录、思考与分享"),
                 trustProxy,
-                trustedProxies(properties, environment, trustProxy));
+                trustedProxies(properties, environment, trustProxy),
+                signUp(properties, environment),
+                Settings.value(properties, environment, "blog.site.url", "BLOG_SITE_URL", ""));
+    }
+
+    /**
+     * Who may make an account, from blog.site.sign-up: open, verified or closed. Anything else is refused rather
+     * than read as one of them, because the difference is who gets an account.
+     */
+    private static SignUpMode signUp(Map<?, ?> properties, Map<String, String> environment) {
+        String value = Settings.value(properties, environment, "blog.site.sign-up", "BLOG_SITE_SIGN_UP",
+                SignUpMode.OPEN.name());
+        SignUpMode mode = SignUpMode.named(value);
+        if (mode == null) {
+            throw new IllegalArgumentException("Invalid configuration: blog.site.sign-up (or BLOG_SITE_SIGN_UP) "
+                    + "is not open, verified or closed: \"" + value + "\"");
+        }
+        return mode;
+    }
+
+    /**
+     * That a letter can say where the site is, which sign-up needs when it asks for an address. The link in a
+     * letter is made of blog.site.url and never of the host a request names, because whoever sends a request
+     * names its host. Says what is missing, as the person starting the site can set it right.
+     */
+    public void requireUrlForSignUp() {
+        if (signUp == SignUpMode.VERIFIED && publicUrl.isEmpty()) {
+            throw new IllegalArgumentException("网站设置 blog.site.sign-up（或 BLOG_SITE_SIGN_UP）为 verified 时，"
+                    + "确认邮件里的链接要用网站的地址：请设置 blog.site.url（或 BLOG_SITE_URL），"
+                    + "例如 https://blog.example.com。");
+        }
     }
 
     /**
