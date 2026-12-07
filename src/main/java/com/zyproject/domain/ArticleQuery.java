@@ -4,6 +4,8 @@ public record ArticleQuery(String keyword, Long authorId, Long categoryId, Strin
                            ArticleStatus status, int page, int pageSize, String sortBy, boolean descending) {
     public ArticleQuery {
         page = Math.max(1, page);
+        // A page number from a visitor is capped, so that its offset always fits an int for the SQL LIMIT.
+        page = Math.min(1_000_000, page);
         pageSize = Math.min(100, Math.max(1, pageSize));
         sortBy = sortBy == null || sortBy.isBlank() ? "created_at" : sortBy;
         keyword = keyword == null ? "" : keyword.trim();

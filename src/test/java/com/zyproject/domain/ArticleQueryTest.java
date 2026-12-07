@@ -23,6 +23,14 @@ class ArticleQueryTest {
     }
 
     @Test
+    void aHugePageNumberIsCappedSoItsOffsetFitsAnInt() {
+        ArticleQuery query = new ArticleQuery("", null, null, null, null, Integer.MAX_VALUE, 100, null, true);
+
+        assertEquals(1_000_000, query.page());
+        assertEquals(99_999_900, query.offset());
+    }
+
+    @Test
     void withStatusKeepsEveryOtherFilter() {
         ArticleQuery own = new ArticleQuery("Java", 7L, 2L, "spring", null, 3, 10, "title", false);
 

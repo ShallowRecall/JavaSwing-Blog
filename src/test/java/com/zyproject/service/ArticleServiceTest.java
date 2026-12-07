@@ -64,6 +64,22 @@ class ArticleServiceTest {
     }
 
     @Test
+    void visitorsOpenOnlyPublishedArticles() {
+        RecordingArticles repository = new RecordingArticles();
+        ArticleService service = new ArticleService(repository);
+
+        repository.stored = stored(10, AUTHOR.id(), ArticleStatus.PUBLISHED);
+        assertEquals(repository.stored, service.findPublished(10));
+
+        for (ArticleStatus hidden : List.of(ArticleStatus.DRAFT, ArticleStatus.PENDING_REVIEW,
+                ArticleStatus.OFFLINE)) {
+            repository.stored = stored(10, AUTHOR.id(), hidden);
+            assertThrows(NotFoundException.class, () -> service.findPublished(10));
+        }
+        assertThrows(NotFoundException.class, () -> service.findPublished(11));
+    }
+
+    @Test
     void authorCannotEditAnotherAuthorsArticle() {
         RecordingArticles repository = new RecordingArticles();
         repository.stored = stored(10, OTHER_AUTHOR.id(), ArticleStatus.DRAFT);

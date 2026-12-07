@@ -31,32 +31,12 @@ public record AppConfig(String databaseUrl, String databaseUser, String database
     }
 
     static AppConfig from(Map<?, ?> properties, Map<String, String> environment) {
-        String url = value(properties, environment, "blog.db.url", "BLOG_DB_URL", DEFAULT_DATABASE_URL);
-        String user = value(properties, environment, "blog.db.user", "BLOG_DB_USER", "root");
-        String password = value(properties, environment, "blog.db.password", "BLOG_DB_PASSWORD", "");
-        String theme = value(properties, environment, "blog.ui.theme", "BLOG_UI_THEME", "flatlaf-light");
-        int maxPool = integerValue(properties, environment, "blog.db.max-pool-size", "BLOG_DB_MAX_POOL_SIZE", 10);
-        int minIdle = integerValue(properties, environment, "blog.db.min-idle", "BLOG_DB_MIN_IDLE", 2);
+        String url = Settings.value(properties, environment, "blog.db.url", "BLOG_DB_URL", DEFAULT_DATABASE_URL);
+        String user = Settings.value(properties, environment, "blog.db.user", "BLOG_DB_USER", "root");
+        String password = Settings.value(properties, environment, "blog.db.password", "BLOG_DB_PASSWORD", "");
+        String theme = Settings.value(properties, environment, "blog.ui.theme", "BLOG_UI_THEME", "flatlaf-light");
+        int maxPool = Settings.intValue(properties, environment, "blog.db.max-pool-size", "BLOG_DB_MAX_POOL_SIZE", 10);
+        int minIdle = Settings.intValue(properties, environment, "blog.db.min-idle", "BLOG_DB_MIN_IDLE", 2);
         return new AppConfig(url, user, password, theme, maxPool, minIdle);
-    }
-
-    private static String value(Map<?, ?> properties, Map<String, String> environment,
-                                String property, String variable, String fallback) {
-        Object propertyValue = properties.get(property);
-        if (propertyValue != null && !propertyValue.toString().isBlank()) {
-            return propertyValue.toString().trim();
-        }
-        String environmentValue = environment.get(variable);
-        return environmentValue == null || environmentValue.isBlank() ? fallback : environmentValue.trim();
-    }
-
-    private static int integerValue(Map<?, ?> properties, Map<String, String> environment,
-                                    String property, String variable, int fallback) {
-        String value = value(properties, environment, property, variable, Integer.toString(fallback));
-        try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Invalid integer configuration: " + property, e);
-        }
     }
 }

@@ -19,8 +19,11 @@ public final class StartupError {
                 "JavaSwing Blog · " + whatFailed, message(failure)));
     }
 
-    /** What the window says under its title: what to do when that is known, and then what was reported. */
-    static String message(Throwable failure) {
+    /**
+     * What the window says under its title: what to do when that is known, and then what was reported.
+     * The public site prints the same text when it cannot start.
+     */
+    public static String message(Throwable failure) {
         String advice = UiSupport.explain(failure);
         // The configuration is worth checking only when it was the database that failed.
         String whatToDo = advice != null ? advice

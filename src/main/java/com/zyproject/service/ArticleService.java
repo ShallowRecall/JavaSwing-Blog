@@ -33,6 +33,15 @@ public final class ArticleService {
         return articles.search(effective);
     }
 
+    /** The article a visitor opens. One that is not published is reported as missing, so nothing leaks about it. */
+    public Article findPublished(long id) {
+        Article article = articles.findById(id).orElseThrow(() -> new NotFoundException("文章不存在"));
+        if (article.status() != ArticleStatus.PUBLISHED) {
+            throw new NotFoundException("文章不存在");
+        }
+        return article;
+    }
+
     public boolean canEdit(User viewer, Article article) {
         if (viewer == null || article == null) {
             return false;

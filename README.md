@@ -1,8 +1,8 @@
 # JavaSwing Blog
 
-A personal blog desktop client written in Java 17 and Swing, backed by MySQL 8.
+A personal blog written in Java 17 and backed by MySQL 8: a Swing desktop client for writing and reviewing articles, and a web site where visitors read them.
 
-Readers browse published articles, comment, and like. Authors write drafts and submit them for review. Administrators approve, reject, or take articles offline and manage comments.
+Authors write drafts and submit them for review. Administrators approve, reject, or take articles offline and manage comments. Readers browse, comment, and like published articles in the client, and read them on the site.
 
 ## Requirements
 
@@ -32,7 +32,7 @@ properties), then:
 
 ```sh
 mvn exec:java -Dblog.main.class=com.zyproject.AdminBootstrap   # first account: username, password, role
-mvn exec:java                                                  # start the application
+mvn exec:java                                                  # start the desktop client
 ```
 
 `AdminBootstrap` never takes the password as an argument or echoes it. In a terminal it asks there; without one,
@@ -52,6 +52,30 @@ option themselves.
 The interface has a light and a dark theme; the dark one starts with `-Dblog.ui.theme=flatlaf-dark` or
 `BLOG_UI_THEME=flatlaf-dark`. When the database cannot be reached at startup, a window says what to check before
 it shows what the driver reported.
+
+## Public Site
+
+Visitors read the blog in a browser. The site runs on the same code and the same database as the desktop client,
+on the JDK's own HTTP server, and shows published articles only:
+
+```sh
+mvn exec:java -Dblog.main.class=com.zyproject.SiteApplication
+```
+
+Open <http://127.0.0.1:8080>. Stop it with Ctrl+C. An article appears on the site as soon as it is approved and
+leaves it when it is taken offline. In an article, lines indented by four spaces or a tab are shown as a code
+block; every other line is shown as written.
+
+| Setting | Property | Environment variable | Default |
+| --- | --- | --- | --- |
+| Address to listen on | `blog.site.bind` | `BLOG_SITE_BIND` | `127.0.0.1` |
+| Port | `blog.site.port` | `BLOG_SITE_PORT` | `8080` |
+| Site name | `blog.site.title` | `BLOG_SITE_TITLE` | `JavaSwing Blog` |
+| Introduction on the home page | `blog.site.description` | `BLOG_SITE_DESCRIPTION` | `记录、思考与分享` |
+
+By default only this machine can reach the site. To let others read it, set `BLOG_SITE_BIND=0.0.0.0` and put it
+behind a reverse proxy that provides HTTPS. Commenting and liking need an account and are done in the desktop
+client; the site shows the comments and the like count.
 
 ## Build and test
 
