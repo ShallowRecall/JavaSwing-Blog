@@ -542,7 +542,7 @@ final class Templates {
                 %s
                 <button class="button" type="submit">再发一封</button>
                 </form>
-                <p class="gate__aside">没收到的话，看看垃圾邮件夹，或者填注册时用的邮箱再发一封。</p>
+                <p class="gate__aside">没收到的话，看看垃圾邮件夹，或者填邮箱再发一封。</p>
                 </section>
                 """.formatted(problem.isEmpty() ? "" : "<p class=\"problem\" role=\"alert\">" + Html.esc(problem)
                 + "</p>", Html.esc(secret), addressField(email));
