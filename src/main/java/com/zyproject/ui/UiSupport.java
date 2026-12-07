@@ -2,6 +2,8 @@ package com.zyproject.ui;
 
 import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.ReviewDecision;
+import com.zyproject.domain.Role;
+import com.zyproject.domain.User;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -10,10 +12,12 @@ import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import java.awt.Component;
 import java.awt.GridBagConstraints;
 import java.awt.Insets;
+import java.lang.reflect.InvocationTargetException;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
@@ -83,6 +87,25 @@ final class UiSupport {
         };
     }
 
+    static String roleLabel(Role role) {
+        return switch (role) {
+            case ADMIN -> "管理员";
+            case AUTHOR -> "作者";
+            case READER -> "读者";
+        };
+    }
+
+    /** The label of the strongest role the user holds. */
+    static String roleLabel(User user) {
+        if (user.hasRole(Role.ADMIN)) {
+            return roleLabel(Role.ADMIN);
+        }
+        if (user.hasRole(Role.AUTHOR)) {
+            return roleLabel(Role.AUTHOR);
+        }
+        return roleLabel(Role.READER);
+    }
+
     /** Escapes user-written text for a component that renders HTML and keeps its line breaks. */
     static String html(String text) {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>");
@@ -103,6 +126,24 @@ final class UiSupport {
 
     static void showError(Component owner, String title, Throwable failure) {
         JOptionPane.showMessageDialog(owner, rootMessage(failure), title, JOptionPane.ERROR_MESSAGE);
+    }
+
+    /** Runs work on the event dispatch thread and rethrows what it fails with on the calling thread. */
+    static void onEventQueue(Runnable work) {
+        try {
+            SwingUtilities.invokeAndWait(work);
+        } catch (InvocationTargetException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException(cause);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Runs work off the event dispatch thread; onSettled runs on that thread after success or failure. */

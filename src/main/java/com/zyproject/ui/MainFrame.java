@@ -51,7 +51,7 @@ public final class MainFrame extends JFrame {
     private JPanel buildContent() {
         JPanel root = new JPanel(new BorderLayout(0, 8));
         root.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        root.add(new JLabel("  " + roleLabel() + " · " + user.username()), BorderLayout.NORTH);
+        root.add(new JLabel("  " + UiSupport.roleLabel(user) + " · " + user.username()), BorderLayout.NORTH);
         tabs.addTab("文章", articleList);
         if (editor != null) {
             tabs.addTab("写文章", editor);
@@ -92,13 +92,4 @@ public final class MainFrame extends JFrame {
         }
     }
 
-    private String roleLabel() {
-        if (user.hasRole(Role.ADMIN)) {
-            return "管理员";
-        }
-        if (user.hasRole(Role.AUTHOR)) {
-            return "作者";
-        }
-        return "读者";
-    }
 }

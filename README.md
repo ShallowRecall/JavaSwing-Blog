@@ -22,6 +22,11 @@ mvn exec:java -Dblog.main.class=com.zyproject.AdminBootstrap   # first account: 
 mvn exec:java                                                  # start the application
 ```
 
+`AdminBootstrap` never takes the password as an argument or echoes it. In a terminal it asks there; without one,
+as in an IDE run window, it opens a small form instead. To run it from an IDE, put the database settings in the run
+configuration's environment variables or VM options. Choose `ADMIN` for the first account, and run it again for the
+first authors and readers.
+
 The default URL uses `useSSL=false` because it targets a local server. For a remote database, set `BLOG_DB_URL`
 with `sslMode=REQUIRED`.
 
