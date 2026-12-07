@@ -9,7 +9,20 @@ Readers browse published articles, comment, and like. Authors write drafts and s
 - JDK 17 or newer
 - Maven 3
 - MySQL 8 (the schema is created by Flyway on first start)
-- Docker, only for the integration tests
+- Docker, for the integration tests and optionally the database
+
+## Local Database
+
+Any MySQL 8 server works. This Docker container matches the default configuration (`localhost:3306`, database
+`db_blog`, user `root` without a password) and accepts connections from this machine only:
+
+```sh
+docker run -d --name blog-mysql --restart unless-stopped -p 127.0.0.1:3306:3306 \
+  -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=db_blog -v blog-mysql-data:/var/lib/mysql mysql:8.4
+```
+
+The container starts with the Docker daemon. With colima, run `colima start` first after a reboot. To remove it
+along with its data, run `docker stop blog-mysql && docker rm blog-mysql && docker volume rm blog-mysql-data`.
 
 ## Run
 
