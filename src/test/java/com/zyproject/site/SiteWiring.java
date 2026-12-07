@@ -1,6 +1,8 @@
 package com.zyproject.site;
 
+import com.zyproject.repository.LimitRepository;
 import com.zyproject.repository.ReviewEventRepository;
+import com.zyproject.repository.SessionRepository;
 import com.zyproject.repository.UserRepository;
 import com.zyproject.security.PasswordHasher;
 import com.zyproject.service.ArticleService;
@@ -27,11 +29,19 @@ final class SiteWiring {
     static SiteHandler handler(SiteConfig config, ArticleService articles, CommentService comments,
                                LikeService likes, TaxonomyService taxonomy, ReviewEventRepository reviewEvents,
                                UserRepository users, Supplier<Instant> clock) {
+        return handler(config, articles, comments, likes, taxonomy, reviewEvents, users,
+                new SiteFakes.Sessions(), new SiteFakes.Limits(), clock);
+    }
+
+    static SiteHandler handler(SiteConfig config, ArticleService articles, CommentService comments,
+                               LikeService likes, TaxonomyService taxonomy, ReviewEventRepository reviewEvents,
+                               UserRepository users, SessionRepository sessions, LimitRepository limits,
+                               Supplier<Instant> clock) {
         AuthService accounts = new AuthService(users, new PasswordHasher(4));
         SitePages pages = new SitePages(config, articles, comments, likes, taxonomy, reviewEvents);
-        Sessions sessions = new Sessions(accounts, clock);
-        VisitorActions actions = new VisitorActions(pages, accounts, articles, comments, likes, sessions,
-                new Throttle(clock));
-        return new SiteHandler(config, pages, Assets.load(), actions, sessions);
+        Sessions signedIn = new Sessions(accounts, sessions, clock);
+        VisitorActions actions = new VisitorActions(pages, accounts, articles, comments, likes, signedIn,
+                new Throttle(limits, clock));
+        return new SiteHandler(config, pages, Assets.load(), actions, signedIn);
     }
 }

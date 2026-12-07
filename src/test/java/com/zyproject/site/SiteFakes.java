@@ -15,7 +15,10 @@ import com.zyproject.repository.ArticleRepository;
 import com.zyproject.repository.CommentRepository;
 import com.zyproject.repository.DataAccessException;
 import com.zyproject.repository.LikeRepository;
+import com.zyproject.repository.LimitRepository;
 import com.zyproject.repository.ReviewEventRepository;
+import com.zyproject.repository.SessionRepository;
+import com.zyproject.repository.SessionRepository.Entry;
 import com.zyproject.repository.UserRepository;
 
 import java.sql.SQLException;
@@ -31,6 +34,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** In-memory repositories for the site's tests: they answer what the pages ask for and remember the last query. */
 final class SiteFakes {
@@ -209,6 +213,55 @@ final class SiteFakes {
         public long count(long articleId) {
             return counts.getOrDefault(articleId, 0L)
                     + who.stream().filter(pair -> pair.startsWith(articleId + "/")).count();
+        }
+    }
+
+    /** Sessions in memory, each kept under the hash of its token the way the table keeps it. */
+    static final class Sessions implements SessionRepository {
+        final Map<String, Entry> rows = new ConcurrentHashMap<>();
+
+        @Override
+        public void save(String tokenHash, Entry entry) {
+            rows.put(tokenHash, entry);
+        }
+
+        @Override
+        public Optional<Entry> find(String tokenHash) {
+            return Optional.ofNullable(rows.get(tokenHash));
+        }
+
+        @Override
+        public boolean delete(String tokenHash) {
+            return rows.remove(tokenHash) != null;
+        }
+
+        @Override
+        public void deleteExpired(Instant now) {
+            rows.values().removeIf(entry -> !now.isBefore(entry.until()));
+        }
+    }
+
+    /** Counts in memory: for each key its uses and the time its window ends. */
+    static final class Limits implements LimitRepository {
+        record Count(Instant until, int uses) {
+        }
+
+        final Map<String, Count> rows = new HashMap<>();
+
+        @Override
+        public synchronized int countUse(String key, Instant now, Instant windowEnds) {
+            Count count = rows.get(key);
+            if (count == null || !now.isBefore(count.until())) {
+                count = new Count(windowEnds, 0);
+            }
+            count = new Count(count.until(), count.uses() + 1);
+            rows.put(key, count);
+            return count.uses();
+        }
+
+        @Override
+        public synchronized void forgetExpired(Instant now) {
+            rows.values().removeIf(count -> !now.isBefore(count.until()));
         }
     }
 

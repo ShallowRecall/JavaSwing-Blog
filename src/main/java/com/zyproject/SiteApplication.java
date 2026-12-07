@@ -5,8 +5,10 @@ import com.zyproject.db.Database;
 import com.zyproject.jdbc.JdbcArticleRepository;
 import com.zyproject.jdbc.JdbcCategoryRepository;
 import com.zyproject.jdbc.JdbcCommentRepository;
+import com.zyproject.jdbc.JdbcLimitRepository;
 import com.zyproject.jdbc.JdbcLikeRepository;
 import com.zyproject.jdbc.JdbcReviewEventRepository;
+import com.zyproject.jdbc.JdbcSessionRepository;
 import com.zyproject.jdbc.JdbcTagRepository;
 import com.zyproject.jdbc.JdbcUserRepository;
 import com.zyproject.service.ArticleService;
@@ -56,10 +58,9 @@ public final class SiteApplication {
         SitePages pages = new SitePages(siteConfig, articles, comments, likes,
                 new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
                 new JdbcReviewEventRepository(dataSource));
-        // A restart signs everybody out, because the sessions live in this process's memory.
-        Sessions sessions = new Sessions(accounts);
+        Sessions sessions = new Sessions(accounts, new JdbcSessionRepository(dataSource));
         VisitorActions actions = new VisitorActions(pages, accounts, articles, comments, likes, sessions,
-                new Throttle());
+                new Throttle(new JdbcLimitRepository(dataSource)));
         // Each request holds at most one connection, so fewer workers than pool seats keeps every request served.
         int workers = Math.max(2, Math.min(8, appConfig.maxPoolSize()));
         SiteServer server;

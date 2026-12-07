@@ -44,6 +44,8 @@ class VisitorTest {
     private final SiteFakes.Comments comments = new SiteFakes.Comments();
     private final SiteFakes.Likes likes = new SiteFakes.Likes();
     private final SiteFakes.Users users = new SiteFakes.Users();
+    private final SiteFakes.Sessions sessions = new SiteFakes.Sessions();
+    private final SiteFakes.Limits limits = new SiteFakes.Limits();
     private final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-07T08:00:00Z"));
     private final Browser browser = new Browser();
     private SiteServer server;
@@ -67,7 +69,7 @@ class VisitorTest {
         SiteConfig config = new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", trustProxy, trustedProxies);
         return SiteServer.start(config, 2, bodyTimeout, SiteWiring.handler(config, new ArticleService(articles),
                 new CommentService(comments), new LikeService(likes), new TaxonomyService(List::of, List::of),
-                users, now::get));
+                new SiteFakes.ReviewEvents(), users, sessions, limits, now::get));
     }
 
     private void visit(SiteServer started) {
@@ -166,6 +168,23 @@ class VisitorTest {
         now.set(now.get().plus(Duration.ofHours(1)).plusSeconds(1));
 
         assertEquals(303, browser.signUp("reader5", SECRET, SECRET).statusCode());
+    }
+
+    @Test
+    void aRestartKeepsWhoIsSignedInAndHowOftenAnAddressHasSignedUp() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            assertEquals(303, browser.signUp("reader" + i, SECRET, SECRET).statusCode());
+        }
+        String token = browser.session();
+        assertEquals(429, browser.signUp("reader5", SECRET, SECRET).statusCode());
+
+        server.close();
+        visit(start(false, Duration.ofSeconds(5)));
+        browser.session(token);
+
+        assertTrue(browser.body("/").contains("<span class=\"account__name\">reader4</span>"));
+        assertEquals(429, browser.signUp("reader6", SECRET, SECRET).statusCode());
+        assertFalse(users.rows.containsKey("reader6"));
     }
 
     @Test
