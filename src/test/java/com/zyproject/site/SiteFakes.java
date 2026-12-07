@@ -11,9 +11,11 @@ import com.zyproject.domain.ReviewEvent;
 import com.zyproject.domain.Role;
 import com.zyproject.domain.Tag;
 import com.zyproject.domain.User;
+import com.zyproject.mail.MailSender;
 import com.zyproject.repository.ArticleRepository;
 import com.zyproject.repository.CommentRepository;
 import com.zyproject.repository.DataAccessException;
+import com.zyproject.repository.EmailVerificationRepository;
 import com.zyproject.repository.LikeRepository;
 import com.zyproject.repository.LimitRepository;
 import com.zyproject.repository.ReviewEventRepository;
@@ -35,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** In-memory repositories for the site's tests: they answer what the pages ask for and remember the last query. */
 final class SiteFakes {
@@ -265,7 +268,7 @@ final class SiteFakes {
         }
     }
 
-    /** Accounts in memory. A name is refused a second time the way the unique key of the table refuses it. */
+    /** Accounts in memory. A name or an address is refused a second time the way the table's keys refuse it. */
     static final class Users implements UserRepository {
         final Map<String, User> rows = new LinkedHashMap<>();
 
@@ -275,24 +278,119 @@ final class SiteFakes {
         }
 
         @Override
+        public Optional<User> findByEmail(String email) {
+            // The table tells addresses apart without regard to case.
+            return rows.values().stream().filter(user -> email != null && user.email() != null
+                    && user.email().equalsIgnoreCase(email)).findFirst();
+        }
+
+        @Override
         public Optional<User> findById(long id) {
             return rows.values().stream().filter(user -> user.id() == id).findFirst();
         }
 
         @Override
         public User create(String username, String passwordHash, Role role) {
+            return create(username, passwordHash, role, null);
+        }
+
+        @Override
+        public User create(String username, String passwordHash, Role role, String email) {
             if (findByUsername(username).isPresent()) {
-                throw new DataAccessException("Database operation failed: create user",
-                        new SQLException("Duplicate entry '" + username + "' for key 'uq_users_username'"));
+                throw duplicate(username, "uq_users_username");
             }
-            User user = new User(rows.size() + 1L, username, passwordHash, Set.of(role), true);
+            if (email != null && findByEmail(email).isPresent()) {
+                throw duplicate(email, "uq_users_email");
+            }
+            User user = new User(rows.size() + 1L, username, passwordHash, Set.of(role), true, email, null);
             rows.put(username, user);
             return user;
         }
 
+        /** What the database says when one of its unique keys refuses a value. */
+        private static DataAccessException duplicate(String value, String key) {
+            return new DataAccessException("Database operation failed: create user",
+                    new SQLException("Duplicate entry '" + value + "' for key '" + key + "'"));
+        }
+
         void setEnabled(String username, boolean enabled) {
             User user = rows.get(username);
-            rows.put(username, new User(user.id(), user.username(), user.passwordHash(), user.roles(), enabled));
+            rows.put(username, replace(user, enabled, user.emailVerifiedAt()));
+        }
+
+        void setEmailVerifiedAt(String username, Instant confirmedAt) {
+            User user = rows.get(username);
+            rows.put(username, replace(user, user.enabled(), confirmedAt));
+        }
+
+        private static User replace(User user, boolean enabled, Instant confirmedAt) {
+            return new User(user.id(), user.username(), user.passwordHash(), user.roles(), enabled, user.email(),
+                    confirmedAt);
+        }
+    }
+
+    /**
+     * The links that confirm an address, in memory. It writes the confirmation into the accounts it is given,
+     * as the database does in the same step.
+     */
+    static final class Verifications implements EmailVerificationRepository {
+        record Pending(long userId, Instant until) {
+        }
+
+        private final Users users;
+        final Map<String, Pending> rows = new HashMap<>();
+
+        Verifications(Users users) {
+            this.users = users;
+        }
+
+        @Override
+        public synchronized void replace(String tokenHash, long userId, Instant expiresAt) {
+            rows.values().removeIf(pending -> pending.userId() == userId);
+            rows.put(tokenHash, new Pending(userId, expiresAt));
+        }
+
+        @Override
+        public synchronized Optional<Long> owner(String tokenHash, Instant now) {
+            Pending pending = rows.get(tokenHash);
+            return pending == null || !now.isBefore(pending.until()) ? Optional.empty()
+                    : Optional.of(pending.userId());
+        }
+
+        @Override
+        public synchronized Optional<Long> confirm(String tokenHash, Instant confirmedAt) {
+            Pending pending = rows.get(tokenHash);
+            if (pending == null || !confirmedAt.isBefore(pending.until())) {
+                return Optional.empty();
+            }
+            rows.remove(tokenHash);
+            users.rows.values().stream().filter(user -> user.id() == pending.userId()).findFirst()
+                    .ifPresent(user -> users.setEmailVerifiedAt(user.username(), confirmedAt));
+            return Optional.of(pending.userId());
+        }
+
+        @Override
+        public synchronized void deleteExpired(Instant now) {
+            rows.values().removeIf(pending -> !now.isBefore(pending.until()));
+        }
+    }
+
+    /** Keeps the letters the site hands over instead of sending them, so that a test can read them. */
+    static final class Letters implements MailSender {
+        record Letter(String to, String subject, String text) {
+        }
+
+        final List<Letter> sent = new CopyOnWriteArrayList<>();
+        /** What handing a letter over ends with instead, as when the mail server cannot be reached. */
+        volatile RuntimeException failure;
+
+        @Override
+        public void send(String to, String subject, String text) {
+            RuntimeException trouble = failure;
+            if (trouble != null) {
+                throw trouble;
+            }
+            sent.add(new Letter(to, subject, text));
         }
     }
 }
