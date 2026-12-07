@@ -25,7 +25,9 @@ import com.zyproject.security.PasswordHasher;
 import org.testcontainers.mysql.MySQLContainer;
 
 import javax.sql.DataSource;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -60,6 +62,20 @@ public final class TestDatabase {
 
     public static UserRepository users() {
         return new JdbcUserRepository(dataSource());
+    }
+
+    /**
+     * What a program reads about the database of the tests, name and value of each system property, for a test
+     * that starts a program the way it is started outside the tests. It says nothing about a database until the
+     * first test has asked for one.
+     */
+    public static Map<String, String> databaseProperties() {
+        dataSource();
+        Map<String, String> properties = new HashMap<>();
+        properties.put("blog.db.url", MYSQL.getJdbcUrl());
+        properties.put("blog.db.user", MYSQL.getUsername());
+        properties.put("blog.db.password", MYSQL.getPassword());
+        return properties;
     }
 
     public static ArticleRepository articles() {

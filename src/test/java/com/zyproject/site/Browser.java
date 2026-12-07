@@ -30,7 +30,12 @@ final class Browser {
 
     /** Points the browser at the site a test has started. */
     Browser visits(SiteServer server) {
-        site = server.url();
+        return visits(server.url());
+    }
+
+    /** Points the browser at a site that is already listening at the address, without a slash at the end. */
+    Browser visits(String address) {
+        site = address;
         return this;
     }
 
