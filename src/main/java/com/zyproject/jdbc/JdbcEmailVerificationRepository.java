@@ -17,7 +17,7 @@ public final class JdbcEmailVerificationRepository implements EmailVerificationR
             + "values (?, ?, ?)";
     private static final String LIVE_TOKEN = "select user_id from email_tokens where token_hash=? and expires_at>?";
     private static final String SELECT_LIVE = LIVE_TOKEN + " for update";
-    private static final String CONFIRM = "update users set email_verified_at=? where id=? and email is not null";
+    private static final String CONFIRM = "update users set email_verified_at=? where id=?";
     private static final String DELETE = "delete from email_tokens where token_hash=?";
     private static final String DELETE_EXPIRED = "delete from email_tokens where expires_at<=?";
 
