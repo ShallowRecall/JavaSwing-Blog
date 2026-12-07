@@ -39,6 +39,9 @@ public final class SmtpMailSender implements MailSender {
         if (config.security() == MailConfig.Security.SSL) {
             properties.put("mail.smtp.ssl.enable", "true");
         }
+        // A certificate is trusted only for the name it was made out to, so that a server answering for another
+        // one is refused. It is the default of the library, and is named here because a letter carries a secret.
+        properties.put("mail.smtp.ssl.checkserveridentity", "true");
         session = Session.getInstance(properties);
     }
 
@@ -52,7 +55,13 @@ public final class SmtpMailSender implements MailSender {
             letter.setText(text, "UTF-8");
             letter.setSentDate(Date.from(Instant.now()));
             try (Transport transport = session.getTransport()) {
-                transport.connect(config.host(), config.port(), config.user(), config.password());
+                if (config.user().isEmpty()) {
+                    // An empty name and password would be offered as credentials all the same, and a server that
+                    // takes anybody may refuse them.
+                    transport.connect();
+                } else {
+                    transport.connect(config.host(), config.port(), config.user(), config.password());
+                }
                 transport.sendMessage(letter, letter.getAllRecipients());
             }
         } catch (MessagingException failure) {
