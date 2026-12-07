@@ -131,6 +131,8 @@
                 <configuration>
                     <archive>
                         <manifest>
+                            <!-- Puts the project version in the manifest, where the About box reads it. -->
+                            <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
                             <mainClass>com.zyproject.BlogApplication</mainClass>
                         </manifest>
                     </archive>
@@ -218,6 +220,48 @@
                                         <argument>--main-jar</argument><argument>${project.build.finalName}.jar</argument>
                                         <argument>--main-class</argument><argument>com.zyproject.BlogApplication</argument>
                                         <argument>--dest</argument><argument>${project.build.directory}/installer</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <!-- Since JDK 24 the runtime reports every native library that was not allowed, and FlatLaf loads one
+                 for the corners of its windows. The tests and the packaged application allow it; a run from an
+                 IDE takes the option from its run configuration, as the README says. -->
+            <id>native-access</id>
+            <activation>
+                <jdk>[24,)</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <configuration>
+                            <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>jpackage</id>
+                                <configuration>
+                                    <arguments combine.children="append">
+                                        <argument>--java-options</argument>
+                                        <argument>--enable-native-access=ALL-UNNAMED</argument>
                                     </arguments>
                                 </configuration>
                             </execution>

@@ -21,12 +21,10 @@ import com.zyproject.service.ModerationService;
 import com.zyproject.service.TaxonomyService;
 import org.junit.jupiter.api.Test;
 
-import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -34,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /** Builds the main window and the article dialog for every role, without showing either. */
@@ -144,7 +143,7 @@ class WorkspaceSmokeTest {
     }
 
     /** listLoads is the number of article searches the role's panels start from their constructors. */
-    private static void build(EnumSet<Role> roles, List<String> expectedTabs, int listLoads) throws Exception {
+    private static void build(EnumSet<Role> roles, List<String> expectedPages, int listLoads) throws Exception {
         LOADS.set(0);
         User user = new User(1, "smoke", "hash", roles, true);
         int expectedLoads = listLoads + DETAIL_LOADS;
@@ -155,9 +154,10 @@ class WorkspaceSmokeTest {
 
         Article article = new Article(1, 1, "smoke", "冒烟测试文章", "正文", ArticleStatus.PUBLISHED, null, null, null, null);
         SwingUtilities.invokeAndWait(() -> {
-            assertEquals(expectedTabs, tabTitles(frame));
+            assertEquals(expectedPages, frame.pages());
             new ArticleDetailDialog(frame, user, article, ARTICLES, MODERATION, COMMENTS, LIKES, null).dispose();
         });
+        theListFillsItsScrollArea(frame);
 
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (LOADS.get() < expectedLoads && System.nanoTime() < deadline) {
@@ -171,22 +171,41 @@ class WorkspaceSmokeTest {
         SwingUtilities.invokeAndWait(frame::dispose);
     }
 
-    private static List<String> tabTitles(MainFrame frame) {
-        JTabbedPane tabs = tabbedPane(frame);
-        List<String> titles = new ArrayList<>();
-        for (int index = 0; index < tabs.getTabCount(); index++) {
-            titles.add(tabs.getTitleAt(index));
-        }
-        return titles;
+    /**
+     * A table is only as wide as the sum of its columns unless it follows its scroll area, which leaves a bare
+     * strip at the right of the list that the rows do not reach.
+     */
+    private static void theListFillsItsScrollArea(MainFrame frame) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            frame.setSize(1200, 800);
+            // A window lays its children out only once it has a peer; this gives it one without showing it.
+            frame.addNotify();
+            // A table that follows its scroll area is sized by its layout, which needs the window's.
+            for (int pass = 0; pass < 4; pass++) {
+                frame.validate();
+            }
+            DataTable table = table(frame);
+            assertNotNull(table, "the article list has a table");
+            table.doLayout();
+            assertEquals(table.getParent().getWidth(), table.getWidth(), "the table is as wide as its scroll area");
+            int others = 0;
+            for (int index = 0; index < table.getColumnCount(); index++) {
+                if (index != 1) {
+                    others += table.getColumnModel().getColumn(index).getWidth();
+                }
+            }
+            assertEquals(table.getWidth(), others + table.getColumnModel().getColumn(1).getWidth(),
+                    "the title column takes the width the other columns leave");
+        });
     }
 
-    private static JTabbedPane tabbedPane(Container container) {
+    private static DataTable table(Container container) {
         for (Component child : container.getComponents()) {
-            if (child instanceof JTabbedPane tabs) {
-                return tabs;
+            if (child instanceof DataTable found) {
+                return found;
             }
             if (child instanceof Container nested) {
-                JTabbedPane deeper = tabbedPane(nested);
+                DataTable deeper = table(nested);
                 if (deeper != null) {
                     return deeper;
                 }

@@ -43,6 +43,16 @@ first authors and readers.
 The default URL uses `useSSL=false` because it targets a local server. For a remote database, set `BLOG_DB_URL`
 with `sslMode=REQUIRED`.
 
+On JDK 24 and newer, the runtime prints a warning about native access when the window corners are first drawn,
+because FlatLaf loads a small native library for them. The warning does no harm. To keep it out of the console,
+add `--enable-native-access=ALL-UNNAMED` to the run configuration's VM options in the IDE, or prefix the Maven
+command with `MAVEN_OPTS=--enable-native-access=ALL-UNNAMED`. The tests and the packaged application pass the
+option themselves.
+
+The interface has a light and a dark theme; the dark one starts with `-Dblog.ui.theme=flatlaf-dark` or
+`BLOG_UI_THEME=flatlaf-dark`. When the database cannot be reached at startup, a window says what to check before
+it shows what the driver reported.
+
 ## Build and test
 
 ```sh

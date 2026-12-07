@@ -1,22 +1,18 @@
 package com.zyproject.ui;
 
+import com.formdev.flatlaf.util.UIScale;
 import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.ReviewDecision;
 import com.zyproject.domain.Role;
 import com.zyproject.domain.User;
 
-import javax.swing.BorderFactory;
-import javax.swing.JButton;
-import javax.swing.JOptionPane;
-import javax.swing.JScrollPane;
-import javax.swing.JTable;
-import javax.swing.JTextArea;
-import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+import java.sql.SQLException;
 import java.awt.Component;
-import java.awt.GridBagConstraints;
-import java.awt.Insets;
+import java.awt.Container;
 import java.lang.reflect.InvocationTargetException;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -25,48 +21,17 @@ import java.util.function.Supplier;
 
 final class UiSupport {
     static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-    .withZone(ZoneId.systemDefault());
+            .withZone(ZoneId.systemDefault());
 
     private UiSupport() {
     }
 
-    static GridBagConstraints labelConstraints(int row) {
-        GridBagConstraints constraints = new GridBagConstraints();
-        constraints.gridx = 0;
-        constraints.gridy = row;
-        constraints.anchor = GridBagConstraints.NORTHWEST;
-        constraints.insets = new Insets(5, 0, 5, 12);
-        return constraints;
-    }
-
-    static GridBagConstraints fieldConstraints(int row) {
-        GridBagConstraints constraints = new GridBagConstraints();
-        constraints.gridx = 1;
-        constraints.gridy = row;
-        constraints.weightx = 1;
-        constraints.fill = GridBagConstraints.HORIZONTAL;
-        constraints.insets = new Insets(5, 0, 5, 0);
-        return constraints;
-    }
-
-    static JScrollPane table(JTable table) {
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setAutoCreateRowSorter(true);
-        table.setFillsViewportHeight(true);
-        return new JScrollPane(table);
-    }
-
-    static JButton button(String text) {
-        JButton button = new JButton(text);
-        button.setFocusable(false);
-        return button;
-    }
-
-    static JTextArea textArea(int rows) {
-        JTextArea area = new JTextArea(rows, 40);
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
-        return area;
+    /**
+     * The width a component is about to be laid out in: that of its parent once the parent has been laid out.
+     * Components that wrap their text need a width to report their height before their own bounds are known.
+     */
+    static int widthOf(Container parent, int fallback) {
+        return parent != null && parent.getWidth() > 0 ? parent.getWidth() : UIScale.scale(fallback);
     }
 
     static String statusLabel(ArticleStatus status) {
@@ -124,8 +89,62 @@ final class UiSupport {
         return message == null ? failure.getClass().getSimpleName() : message;
     }
 
+    /**
+     * What a failure means and what to do about it, for the causes a person can set right; null for any other.
+     * The words the driver and the pool use are looked for at every depth, since each wraps the one below it.
+     * What is said precisely is looked for through the whole chain before what covers more: a login that is
+     * refused for the way it is made reports a broken connection as well, and only the first can be set right.
+     */
+    static String explain(Throwable failure) {
+        boolean unreachable = false;
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 10; depth++, cause = cause.getCause()) {
+            String message = cause.getMessage() == null ? "" : cause.getMessage();
+            String state = cause instanceof SQLException sql ? sql.getSQLState() : null;
+            if (message.contains("Access denied for user") || "28000".equals(state)) {
+                return "数据库拒绝了连接，用户名或密码不对。请检查 BLOG_DB_USER 和 BLOG_DB_PASSWORD。";
+            }
+            if (message.contains("Unknown database")) {
+                return "配置里的数据库不存在。请检查 BLOG_DB_URL 里的库名。";
+            }
+            if (message.contains("Public Key Retrieval is not allowed")) {
+                return "MySQL 拒绝了这种登录方式。BLOG_DB_URL 里需要加上 allowPublicKeyRetrieval=true。";
+            }
+            if (cause instanceof UnknownHostException) {
+                return "找不到数据库的主机。请检查 BLOG_DB_URL 里的主机名。";
+            }
+            if (message.contains("Duplicate entry") && message.contains("uq_users_username")) {
+                return "这个用户名已经有人用了，请换一个。";
+            }
+            if (message.contains("Migrations have failed validation")) {
+                return "数据库的迁移记录和程序对不上：库里有程序不认识的迁移，或者迁移文件被改过。";
+            }
+            unreachable |= cause instanceof ConnectException || (state != null && state.startsWith("08"))
+                    || message.contains("Connection refused");
+            if (message.contains("Connection is not available")) {
+                return "数据库没有及时回应。MySQL 可能已经停止，或者正忙；稍等再试一次，不行就重启应用。";
+            }
+        }
+        return unreachable ? "连不上数据库。MySQL 可能没有启动，或者地址、端口不对；启动方法见 README 的"
+                + "「Local Database」，地址由 BLOG_DB_URL 决定。" : null;
+    }
+
+    /** Whether a database driver is anywhere in what went wrong, since only then can its configuration be at fault. */
+    static boolean isDatabaseFailure(Throwable failure) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 10; depth++, cause = cause.getCause()) {
+            if (cause instanceof SQLException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Says what failed, and first what it is and what to do about it when that is one a person can set right. */
     static void showError(Component owner, String title, Throwable failure) {
-        JOptionPane.showMessageDialog(owner, rootMessage(failure), title, JOptionPane.ERROR_MESSAGE);
+        String advice = explain(failure);
+        Dialogs.tell(owner, Dialogs.Mood.PROBLEM, Icons.alert(), title, advice == null
+                ? rootMessage(failure) : advice + "\n\n" + rootMessage(failure));
     }
 
     /** Runs work on the event dispatch thread and rethrows what it fails with on the calling thread. */

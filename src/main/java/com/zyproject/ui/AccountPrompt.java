@@ -5,7 +5,6 @@ import com.zyproject.domain.User;
 
 import javax.swing.AbstractAction;
 import javax.swing.Action;
-import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -13,22 +12,18 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
-import javax.swing.UIManager;
 import javax.swing.WindowConstants;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.FlowLayout;
+import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Frame;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.util.Arrays;
@@ -51,21 +46,14 @@ public final class AccountPrompt {
 
     /** The form reopens without the passwords, which are discarded with every attempt. */
     public static String takenName(String username) {
-        return "用户名 '" + username + "' 已存在，请换一个用户名并重新输入密码";
+        return "用户名「" + username + "」已存在，请换一个并重新输入密码";
     }
 
     /** Reports a created account. This path may have no console to print to. */
     public static void announce(User created) {
-        UiSupport.onEventQueue(() -> {
-            JOptionPane message = new JOptionPane(
-                    "已创建" + UiSupport.roleLabel(created) + " '" + created.username() + "'（ID " + created.id() + "）",
-                    JOptionPane.INFORMATION_MESSAGE);
-            JDialog dialog = message.createDialog((Component) null, "JavaSwing Blog · 创建账号");
-            dialog.setAlwaysOnTop(true);
-            dialog.setLocationRelativeTo(null);
-            dialog.setVisible(true);
-            dialog.dispose();
-        });
+        String name = "“" + created.username() + "”";
+        Dialogs.tell(null, Dialogs.Mood.NOTICE, Icons.check(), "账号已创建",
+                "已创建" + UiSupport.roleLabel(created) + " " + name + "（ID " + created.id() + "），现在可以用它登录。");
     }
 
     /** Returns why the input cannot become an account, or null when it can. */
@@ -84,26 +72,29 @@ public final class AccountPrompt {
 
     /** Kept above other windows so it is seen even when an IDE that stays in front launched the process. */
     static final class Form extends JDialog {
-        final JTextField username = new JTextField(16);
-        final JPasswordField password = new JPasswordField(16);
-        final JPasswordField confirmation = new JPasswordField(16);
+        private static final int WIDTH = 420;
+        private static final int SIDE = 36;
+
+        final JTextField username = Kit.field(null);
+        final JPasswordField password = Kit.secret(null);
+        final JPasswordField confirmation = Kit.secret(null);
         final JComboBox<Role> role = new JComboBox<>(Role.values());
-        final JLabel problem = new JLabel();
-        private final JButton create = UiSupport.button("创建");
+        final ProblemLabel problem = new ProblemLabel();
+        private final JButton create = Kit.primary("创建");
         private Answer answer;
 
         Form(String username, String problem) {
             super((Frame) null, "创建账号", ModalityType.APPLICATION_MODAL);
             this.username.setText(username == null ? "" : username);
-            showProblem(problem);
-            Color red = UIManager.getColor("Actions.Red");
-            this.problem.setForeground(red == null ? Color.RED : red);
+            for (JComponent field : new JComponent[]{this.username, this.password, this.confirmation, this.role}) {
+                field.setPreferredSize(new Dimension(UiTheme.px(WIDTH - SIDE * 2), field.getPreferredSize().height));
+            }
             role.setRenderer(new DefaultListCellRenderer() {
                 @Override
                 public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                               boolean selected, boolean cellHasFocus) {
-                    return super.getListCellRendererComponent(list,
-                            value + "（" + UiSupport.roleLabel((Role) value) + "）", index, selected, cellHasFocus);
+                    return super.getListCellRendererComponent(list, UiSupport.roleLabel((Role) value), index, selected,
+                            cellHasFocus);
                 }
             });
 
@@ -121,9 +112,18 @@ public final class AccountPrompt {
                     .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "cancel");
             getRootPane().getActionMap().put("cancel", cancel);
             setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            setIconImages(BrandMark.images());
             setContentPane(buildContent(cancelButton));
             setResizable(false);
-            pack();
+            this.problem.setHint("第一个账号请选择「管理员」。");
+            // The form comes back for one reason, a name that is taken, which is said at the field to change.
+            if (problem != null) {
+                this.username.putClientProperty("JComponent.outline", "error");
+            }
+            for (JTextField field : new JTextField[]{this.username, this.password, this.confirmation}) {
+                forgetWhenEdited(field);
+            }
+            report(problem);
             setAlwaysOnTop(true);
             setLocationRelativeTo(null);
         }
@@ -142,34 +142,28 @@ public final class AccountPrompt {
         }
 
         private JPanel buildContent(JButton cancel) {
-            JPanel page = new JPanel(new BorderLayout(0, 14));
-            page.setBorder(BorderFactory.createEmptyBorder(22, 28, 20, 28));
+            JPanel page = new JPanel(new BorderLayout(0, UiTheme.px(24)));
+            page.setBackground(UiTheme.get().surface());
+            page.setBorder(UiTheme.pad(32, SIDE, 28, SIDE));
 
-            JPanel header = new JPanel(new GridLayout(0, 1, 0, 5));
-            JLabel title = new JLabel("创建账号");
-            title.setFont(title.getFont().deriveFont(Font.BOLD, 18f));
-            header.add(title);
-            header.add(new JLabel("为数据库添加一个登录账号，密码只以 BCrypt 哈希保存"));
-            page.add(header, BorderLayout.NORTH);
+            WrappedLabel intro = new WrappedLabel("还没有人能登录这个博客。先创建一个账号。",
+                    UiTheme.font(Font.PLAIN, 13));
+            intro.setForeground(UiTheme.get().secondary());
+            page.add(Kit.stack(new JLabel(BrandMark.icon(40)), Kit.gap(18), Kit.title("创建账号"), Kit.gap(6),
+                    intro), BorderLayout.NORTH);
 
-            JPanel form = new JPanel(new GridBagLayout());
-            int row = 0;
-            form.add(problem, spanning(row++));
-            form.add(new JLabel("用户名"), UiSupport.labelConstraints(row));
-            form.add(username, UiSupport.fieldConstraints(row++));
-            form.add(new JLabel("密码"), UiSupport.labelConstraints(row));
-            form.add(password, UiSupport.fieldConstraints(row++));
-            form.add(new JLabel("确认密码"), UiSupport.labelConstraints(row));
-            form.add(confirmation, UiSupport.fieldConstraints(row++));
-            form.add(new JLabel("角色"), UiSupport.labelConstraints(row));
-            form.add(role, UiSupport.fieldConstraints(row++));
-            form.add(new JLabel("第一个账号请选择 ADMIN"), spanning(row));
-            page.add(form, BorderLayout.CENTER);
+            page.add(Kit.stack(
+                    this.problem,
+                    Kit.gap(24),
+                    Kit.fieldRow("用户名", username),
+                    Kit.gap(16),
+                    Kit.fieldRow("密码", password),
+                    Kit.gap(16),
+                    Kit.fieldRow("确认密码", confirmation),
+                    Kit.gap(16),
+                    Kit.fieldRow("角色", role)), BorderLayout.CENTER);
 
-            JPanel actions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 0));
-            actions.add(cancel);
-            actions.add(create);
-            page.add(actions, BorderLayout.SOUTH);
+            page.add(Kit.actions(cancel, create), BorderLayout.SOUTH);
             return page;
         }
 
@@ -181,25 +175,49 @@ public final class AccountPrompt {
             Arrays.fill(repeated, '\0');
             if (issue != null) {
                 Arrays.fill(secret, '\0');
-                showProblem(issue);
-                pack();
+                JComponent culprit = name.isBlank() ? username : secret.length == 0 ? password : confirmation;
+                for (JComponent field : new JComponent[]{username, password, confirmation}) {
+                    field.putClientProperty("JComponent.outline", null);
+                }
+                culprit.putClientProperty("JComponent.outline", "error");
+                report(issue);
+                culprit.requestFocusInWindow();
                 return;
             }
             answer = new Answer(name, secret, (Role) role.getSelectedItem());
             setVisible(false);
         }
 
-        private void showProblem(String text) {
-            problem.setText(text == null ? "" : text);
-            problem.setVisible(!problem.getText().isEmpty());
+        private void report(String issue) {
+            problem.report(issue);
+            Kit.fit(this);
         }
 
-        /** A constraint for a message row that uses the full width of the form. */
-        private static GridBagConstraints spanning(int row) {
-            GridBagConstraints constraints = UiSupport.fieldConstraints(row);
-            constraints.gridx = 0;
-            constraints.gridwidth = 2;
-            return constraints;
+        /**
+         * What was wrong with a field is forgotten as soon as something is typed in it; the complaint above the
+         * fields stays until the next attempt.
+         */
+        private static void forgetWhenEdited(JTextField field) {
+            field.getDocument().addDocumentListener(new DocumentListener() {
+                @Override
+                public void insertUpdate(DocumentEvent event) {
+                    forget();
+                }
+
+                @Override
+                public void removeUpdate(DocumentEvent event) {
+                    forget();
+                }
+
+                @Override
+                public void changedUpdate(DocumentEvent event) {
+                    forget();
+                }
+
+                private void forget() {
+                    field.putClientProperty("JComponent.outline", null);
+                }
+            });
         }
     }
 }
