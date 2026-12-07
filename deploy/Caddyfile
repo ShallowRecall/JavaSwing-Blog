@@ -1,10 +1,20 @@
 # The public blog behind Caddy, which answers HTTPS for the domain and passes each request on to the site on this
 # machine. Replace example.com with your domain: Caddy gets a certificate for it on its own. Start the site with
 # BLOG_SITE_TRUST_PROXY=true, then run: caddy run --config deploy/Caddyfile
+
+# Caddy gives the site the address it saw itself and drops whatever a visitor wrote into X-Forwarded-For. With a
+# CDN or a load balancer in front of Caddy that address is the CDN's, so every visitor would count as one place.
+# Then replace the two ranges below with the ones that proxy connects from, and give the same list to the site as
+# BLOG_SITE_TRUSTED_PROXIES: Caddy keeps what such a proxy wrote and adds its own address to it, and the site steps
+# over those addresses to find the visitor. Delete the whole block when nothing stands in front of Caddy, and keep
+# it to the proxy's own addresses: anybody connecting from a range in it is believed about where a request is from.
+{
+    servers {
+        trusted_proxies static 203.0.113.0/24 2001:db8::/32
+    }
+}
+
 example.com {
     encode zstd gzip
-    reverse_proxy 127.0.0.1:8080 {
-        # The site is told only the address this proxy saw, never one the visitor claims on the way in.
-        header_up X-Forwarded-For {remote_host}
-    }
+    reverse_proxy 127.0.0.1:8080
 }
