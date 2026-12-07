@@ -30,18 +30,21 @@ final class Templates {
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">\
             <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/>\
             <path d="M10.4 10.4 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>""";
-    private static final String HEART_ICON = """
+    private static final String HEART = """
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">\
             <path d="M8 13.4 3.5 8.9a3 3 0 0 1 4.2-4.3l.3.3.3-.3a3 3 0 0 1 4.2 4.3Z" fill="none" stroke="currentColor" \
             stroke-width="1.5" stroke-linejoin="round"/></svg>""";
+    private static final String HEART_FILLED = """
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">\
+            <path d="M8 13.4 3.5 8.9a3 3 0 0 1 4.2-4.3l.3.3.3-.3a3 3 0 0 1 4.2 4.3Z" fill="currentColor"/></svg>""";
     private static final String BACK_ICON = """
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">\
             <path d="M9.5 3.5 5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" \
             stroke-linecap="round" stroke-linejoin="round"/></svg>""";
 
-    /** What every page shares, and what tells the pages apart. */
+    /** What every page shares, what tells the pages apart, and who is asking for it. */
     record Frame(String siteTitle, String title, String description, String searchValue, List<Category> categories,
-                 String activeHref) {
+                 String activeHref, Visitor visitor) {
     }
 
     /** The text a category is reached by in a link: its alias, or its name when the alias is empty. */
@@ -85,6 +88,7 @@ final class Templates {
                 %s
                 <meta name="color-scheme" content="light dark">
                 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+                <link rel="alternate" type="application/rss+xml" title="%s" href="/feed.xml">
                 <link rel="stylesheet" href="/static/site.css">
                 </head>
                 <body>
@@ -100,22 +104,42 @@ final class Templates {
                 <input id="search" name="q" type="search" placeholder="搜索文章" value="%s" autocomplete="off">
                 <button type="submit" aria-label="搜索">%s</button>
                 </form>
+                %s
                 </div>
                 </header>
                 <main id="main" class="wrap site-main" tabindex="-1">
                 %s
                 </main>
-                <footer class="site-footer"><div class="wrap"><p>© %d %s</p></div></footer>
+                <footer class="site-footer"><div class="wrap"><p>© %d %s · <a href="/feed.xml">订阅</a></p></div>
+                </footer>
                 </body>
                 </html>
-                """.formatted(Html.esc(frame.title()), description, BRAND_MARK, Html.esc(frame.siteTitle()),
-                current("/", frame.activeHref()), nav, Html.esc(frame.searchValue()), SEARCH_ICON, body,
-                Year.now().getValue(), Html.esc(frame.siteTitle()));
+                """.formatted(Html.esc(frame.title()), description, Html.esc(frame.siteTitle()), BRAND_MARK,
+                Html.esc(frame.siteTitle()), current("/", frame.activeHref()), nav, Html.esc(frame.searchValue()),
+                SEARCH_ICON, account(frame.visitor()), body, Year.now().getValue(), Html.esc(frame.siteTitle()));
     }
 
     /** The attributes that mark a link as the page the visitor is on; nothing for the other links. */
     private static String current(String href, String activeHref) {
         return href.equals(activeHref) ? " aria-current=\"page\"" : "";
+    }
+
+    /** A way in for a visitor without an account; who is signed in, and their way out. */
+    private static String account(Visitor visitor) {
+        if (!visitor.signedIn()) {
+            return "<a class=\"account__in\" href=\"/login\">登录</a>";
+        }
+        String name = Html.esc(visitor.user().username());
+        return """
+                <div class="account">
+                <span class="account__who"><span class="avatar" aria-hidden="true">%s</span>\
+                <span class="account__name">%s</span></span>
+                <form action="/logout" method="post">
+                <input type="hidden" name="csrf" value="%s">
+                <button type="submit">退出</button>
+                </form>
+                </div>
+                """.formatted(Html.esc(initial(visitor.user().username())), name, Html.esc(visitor.csrf()));
     }
 
     String pageHeading(String eyebrow, String heading, String lead, String count) {
@@ -253,12 +277,16 @@ final class Templates {
         return out.append("</aside>").toString();
     }
 
-    String article(Article article, List<Comment> discussion, long likeCount) {
+    /**
+     * An article with what was said about it. When a comment was refused, draft is what was typed and problem says
+     * why, so that the visitor can change it and send it again.
+     */
+    String article(Article article, List<Comment> discussion, long likeCount, boolean liked, Visitor visitor,
+                   String draft, String problem) {
         Category category = article.category();
         String crumb = category == null ? "" : "<span class=\"crumbs__sep\" aria-hidden=\"true\">/</span>"
                 + "<a href=\"/category/" + Html.segment(slug(category)) + "\">" + Html.esc(category.name()) + "</a>";
         String tags = article.tags().isEmpty() ? "" : tagList(article);
-        String likeText = likeCount == 0 ? "还没有人喜欢" : likeCount + " 人喜欢";
         String comments = discussion.isEmpty() ? "<p class=\"comments__empty\">还没有评论。</p>"
                 : commentList(discussion);
         return """
@@ -270,16 +298,18 @@ final class Templates {
                 <div class="article__body">%s</div>
                 <footer class="article__footer">
                 %s
-                <p class="likes">%s<span>%s</span></p>
+                %s
                 </footer>
                 </article>
                 <section class="comments" aria-labelledby="comments-title">
                 <h2 class="comments__title" id="comments-title">评论<span class="comments__count">%d</span></h2>
                 %s
+                %s
                 </section>
                 <nav class="article-nav"><a href="/">%s<span>返回文章列表</span></a></nav>
                 """.formatted(crumb, Html.esc(article.title()), articleMeta(article),
-                Html.body(article.content()), tags, HEART_ICON, likeText, discussion.size(), comments, BACK_ICON);
+                Html.body(article.content()), tags, likes(article.id(), likeCount, liked, visitor),
+                discussion.size(), commentForm(article.id(), visitor, draft, problem), comments, BACK_ICON);
     }
 
     /** Who wrote the article, when it was last changed, and how long it takes to read. */
@@ -293,6 +323,47 @@ final class Templates {
         }
         return out.append("<span class=\"sep\" aria-hidden=\"true\">·</span><span>约 ")
                 .append(Html.minutes(article.content())).append(" 分钟</span></p>").toString();
+    }
+
+    /** How many like the article and, for a signed-in visitor, a button to join them or to step back. */
+    private static String likes(long id, long count, boolean liked, Visitor visitor) {
+        String text = count == 0 ? "还没有人喜欢" : count + " 人喜欢";
+        if (!visitor.signedIn()) {
+            return "<p class=\"likes\">" + HEART + "<span>" + text + "</span></p>";
+        }
+        return """
+                <form class="likes" action="/article/%d/like" method="post">
+                <input type="hidden" name="csrf" value="%s">
+                <button class="likes__button" type="submit" aria-pressed="%s">%s<span>%s</span></button>
+                <span>%s</span>
+                </form>
+                """.formatted(id, Html.esc(visitor.csrf()), liked, liked ? HEART_FILLED : HEART,
+                liked ? "已喜欢" : "喜欢", text);
+    }
+
+    /** Where a signed-in visitor writes a comment; for anybody else, a way to sign in and come straight back. */
+    private static String commentForm(long id, Visitor visitor, String draft, String problem) {
+        if (!visitor.signedIn()) {
+            return "<p class=\"comments__join\">登录后可以评论。<a href=\"/login?back="
+                    + Html.query("/article/" + id) + "\">登录</a></p>";
+        }
+        String trouble = problem.isEmpty() ? ""
+                : "<p class=\"problem\" id=\"comment-problem\" role=\"alert\">" + Html.esc(problem) + "</p>";
+        return """
+                <form class="comment-form" action="/article/%d/comments" method="post">
+                <input type="hidden" name="csrf" value="%s">
+                <div class="field">
+                <label for="comment">写下评论</label>
+                <textarea id="comment" name="content" rows="4" maxlength="2000" required%s>%s</textarea>
+                </div>
+                %s
+                <div class="comment-form__actions">
+                <span class="comment-form__as">以 <strong>%s</strong> 的身份发表</span>
+                <button class="button" type="submit">发表评论</button>
+                </div>
+                </form>
+                """.formatted(id, Html.esc(visitor.csrf()), problem.isEmpty() ? "" : " aria-describedby=\"comment-problem\"",
+                Html.esc(draft), trouble, Html.esc(visitor.user().username()));
     }
 
     private static String tagList(Article article) {
@@ -321,6 +392,63 @@ final class Templates {
                     Html.esc(comment.content())));
         }
         return out.append("</ol>").toString();
+    }
+
+    /** A page to sign in by. back is where the visitor was going, and secret is repeated in the form. */
+    String signIn(String secret, String back, String problem) {
+        return gate("登录", "登录后可以评论，也可以喜欢文章。", "/login", secret, problem, """
+                <input type="hidden" name="back" value="%s">
+                <div class="field">
+                <label for="username">用户名</label>
+                <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" \
+                spellcheck="false" required>
+                </div>
+                <div class="field">
+                <label for="password">密码</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" required>
+                </div>
+                """.formatted(Html.esc(back)), "还没有账号？<a href=\"/register\">注册</a>");
+    }
+
+    /** A page to sign up by. The username comes back when the form is refused; the passwords never do. */
+    String signUp(String secret, String username, String problem) {
+        return gate("注册", "注册后可以评论，也可以喜欢文章。", "/register", secret, problem, """
+                <div class="field">
+                <label for="username">用户名</label>
+                <input id="username" name="username" type="text" value="%s" autocomplete="username" \
+                autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="username-hint">
+                <p class="field__hint" id="username-hint">2 到 32 个字，以字母或汉字开头。</p>
+                </div>
+                <div class="field">
+                <label for="password">密码</label>
+                <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" \
+                required aria-describedby="password-hint">
+                <p class="field__hint" id="password-hint">至少 8 位。</p>
+                </div>
+                <div class="field">
+                <label for="confirm">再输一次密码</label>
+                <input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" required>
+                </div>
+                """.formatted(Html.esc(username)), "已经有账号？<a href=\"/login\">登录</a>");
+    }
+
+    private String gate(String title, String lead, String action, String secret, String problem, String fields,
+                        String other) {
+        String trouble = problem.isEmpty() ? "" : "<p class=\"problem\" role=\"alert\">" + Html.esc(problem) + "</p>";
+        return """
+                <section class="gate panel">
+                <h1 class="gate__title">%s</h1>
+                <p class="gate__lead">%s</p>
+                %s
+                <form class="gate__form" action="%s" method="post">
+                <input type="hidden" name="csrf" value="%s">
+                %s
+                <button class="button" type="submit">%s</button>
+                </form>
+                <p class="gate__aside">%s</p>
+                </section>
+                """.formatted(Html.esc(title), Html.esc(lead), trouble, action, Html.esc(secret), fields,
+                Html.esc(title), other);
     }
 
     String error(int status, String title, String text) {

@@ -3,6 +3,7 @@ package com.zyproject.site;
 import com.zyproject.domain.Article;
 import com.zyproject.domain.ArticleQuery;
 import com.zyproject.domain.Category;
+import com.zyproject.domain.Comment;
 import com.zyproject.domain.PageResult;
 import com.zyproject.domain.Tag;
 import com.zyproject.service.ArticleService;
@@ -40,33 +41,34 @@ public final class SitePages {
         this.taxonomy = taxonomy;
     }
 
-    public String home(int page) {
-        return listing(taxonomy.categories(), new Listing("", headingForHome(), "", pageQuery(page, null, "", ""),
-                "/?page=", "还没有文章", "发布后的文章会出现在这里。", null));
+    public String home(Visitor visitor, int page) {
+        return listing(visitor, taxonomy.categories(),
+                new Listing("", headingForHome(), "", pageQuery(page, null, "", ""), "/?page=", "还没有文章",
+                        "发布后的文章会出现在这里。", null));
     }
 
     /** The category is given by the alias its links carry, or else by its name; see {@link #byAliasOrName}. */
-    public String category(String alias, int page) {
+    public String category(Visitor visitor, String alias, int page) {
         List<Category> categories = taxonomy.categories();
         Category category = byAliasOrName(categories, alias, Category::alias, Category::name)
                 .orElseThrow(() -> HttpException.notFound("没有找到这个分类", "它可能已经改名，或者地址写错了。"));
         String lead = category.description() == null ? "" : category.description().strip();
-        return listing(categories, new Listing("分类", category.name(), lead, pageQuery(page, category.id(), "", ""),
-                "/category/" + Html.segment(Templates.slug(category)) + "?page=",
+        return listing(visitor, categories, new Listing("分类", category.name(), lead,
+                pageQuery(page, category.id(), "", ""), "/category/" + Html.segment(Templates.slug(category)) + "?page=",
                 "这个分类下还没有文章", "发布到这里的文章会出现在这里。", category));
     }
 
-    public String tag(String name, int page) {
+    public String tag(Visitor visitor, String name, int page) {
         List<Tag> tags = taxonomy.tags();
         Tag tag = byAliasOrName(tags, name, Tag::alias, Tag::name)
                 .orElseThrow(() -> HttpException.notFound("没有找到这个标签", "它可能已经改名，或者地址写错了。"));
         String lead = tag.description() == null ? "" : tag.description().strip();
-        return listing(taxonomy.categories(), new Listing("标签", tag.name(), lead, pageQuery(page, null, tag.name(), ""),
-                "/tag/" + Html.segment(Templates.slug(tag)) + "?page=",
+        return listing(visitor, taxonomy.categories(), new Listing("标签", tag.name(), lead,
+                pageQuery(page, null, tag.name(), ""), "/tag/" + Html.segment(Templates.slug(tag)) + "?page=",
                 "这个标签下还没有文章", "发布到这里的文章会出现在这里。", null));
     }
 
-    public String search(String keyword, int page) {
+    public String search(Visitor visitor, String keyword, int page) {
         String term = keyword.strip().replaceAll("\\s+", " ");
         if (term.length() > KEYWORD_LIMIT) {
             // The cut must not divide the two halves of one character, such as an emoji.
@@ -74,24 +76,44 @@ public final class SitePages {
             term = term.substring(0, end).stripTrailing();
         }
         // The prefix ends up inside an href attribute, where the ampersand is written as &amp;.
-        return listing(taxonomy.categories(), new Listing(SEARCH, term, "", pageQuery(page, null, "", term),
+        return listing(visitor, taxonomy.categories(), new Listing(SEARCH, term, "", pageQuery(page, null, "", term),
                 "/search?q=" + Html.query(term) + "&amp;page=",
                 "没有找到相关文章", "换个关键词，或者从分类和标签里找找。", null));
     }
 
-    public String article(long id) {
-        Article article = articles.findPublished(id);
-        List<Category> categories = taxonomy.categories();
-        String body = templates.article(article, comments.list(id), likes.count(id));
-        // The comments and the like count are read after the article is known to be published.
-        return templates.document(new Templates.Frame(config.title(), article.title() + " · " + config.title(),
-                Html.excerpt(article.content(), 160), "", categories, null), body);
+    public String article(Visitor visitor, long id) {
+        return article(visitor, id, "", "");
     }
 
-    /** The error page reads nothing from the database, so it can be built while the database is unavailable. */
-    public String error(int status, String title, String text) {
+    /** The article with what was said about it; see {@link Templates#article}. */
+    String article(Visitor visitor, long id, String draft, String problem) {
+        Article article = articles.findPublished(id);
+        List<Category> categories = taxonomy.categories();
+        // The comments and the likes are read after the article is known to be published.
+        List<Comment> discussion = comments.list(id);
+        long count = likes.count(id);
+        boolean liked = visitor.signedIn() && likes.hasLiked(visitor.user(), id);
+        String body = templates.article(article, discussion, count, liked, visitor, draft, problem);
+        return templates.document(new Templates.Frame(config.title(), article.title() + " · " + config.title(),
+                Html.excerpt(article.content(), 160), "", categories, null, visitor), body);
+    }
+
+    /** The error page reads nothing but the account of whoever asks, so it can be built while the database is down. */
+    public String error(Visitor visitor, int status, String title, String text) {
         return templates.document(new Templates.Frame(config.title(), title + " · " + config.title(), "", "",
-                List.of(), null), templates.error(status, title, text));
+                List.of(), null, visitor), templates.error(status, title, text));
+    }
+
+    public String signIn(String secret, String back, String problem) {
+        return templates.document(new Templates.Frame(config.title(), "登录 · " + config.title(),
+                "登录后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE),
+                templates.signIn(secret, back, problem));
+    }
+
+    public String signUp(String secret, String username, String problem) {
+        return templates.document(new Templates.Frame(config.title(), "注册 · " + config.title(),
+                "注册后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE),
+                templates.signUp(secret, username, problem));
     }
 
     private String headingForHome() {
@@ -99,10 +121,10 @@ public final class SitePages {
     }
 
     /**
-     * A list of published articles, newest first. A visitor has no account, so the service keeps every other
-     * status out whatever the query asks for.
+     * A list of published articles, newest first. Every list is read as by someone without a role, so the service
+     * keeps every other status out whatever the query asks for.
      */
-    private String listing(List<Category> categories, Listing listing) {
+    private String listing(Visitor visitor, List<Category> categories, Listing listing) {
         PageResult<Article> result = articles.findPage(listing.query(), null);
         boolean search = listing.eyebrow().equals(SEARCH);
         String title = listing.home() ? config.title() : listing.heading() + " · " + config.title();
@@ -111,7 +133,7 @@ public final class SitePages {
         String count = (search ? "找到 " : "共 ") + result.total() + " 篇文章";
         Templates.Frame frame = new Templates.Frame(config.title(), title,
                 listing.lead().isEmpty() ? config.description() : listing.lead(),
-                search ? listing.query().keyword() : "", categories, activeHref);
+                search ? listing.query().keyword() : "", categories, activeHref, visitor);
         return templates.document(frame, templates.feed(
                 templates.pageHeading(listing.eyebrow(), listing.heading(), listing.lead(), count),
                 listOrEmpty(result, listing), templates.pagination(result.page(), result.totalPages(), listing.pagePrefix()),

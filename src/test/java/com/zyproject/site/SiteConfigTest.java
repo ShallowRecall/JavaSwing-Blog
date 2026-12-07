@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,6 +41,24 @@ class SiteConfigTest {
 
         assertTrue(failure.getMessage().contains("blog.site.port"));
         assertTrue(failure.getMessage().contains("BLOG_SITE_PORT"));
+    }
+
+    @Test
+    void aProxyIsTrustedOnlyWhenThatIsAskedFor() {
+        assertFalse(SiteConfig.from(Map.of(), Map.of()).trustProxy());
+        assertTrue(SiteConfig.from(Map.of("blog.site.trust-proxy", " TRUE "), Map.of()).trustProxy());
+        assertTrue(SiteConfig.from(Map.of(), Map.of("BLOG_SITE_TRUST_PROXY", "true")).trustProxy());
+        assertFalse(SiteConfig.from(Map.of("blog.site.trust-proxy", "false"),
+                Map.of("BLOG_SITE_TRUST_PROXY", "true")).trustProxy());
+    }
+
+    @Test
+    void aTrustSettingThatIsNeitherTrueNorFalseNamesTheSetting() {
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> SiteConfig.from(Map.of("blog.site.trust-proxy", "maybe"), Map.of()));
+
+        assertTrue(failure.getMessage().contains("blog.site.trust-proxy"));
+        assertTrue(failure.getMessage().contains("BLOG_SITE_TRUST_PROXY"));
     }
 
     @Test

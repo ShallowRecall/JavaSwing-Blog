@@ -12,64 +12,85 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
- * Answers each request with a page, one of the site's two static files, or an error page.
- * A failure is logged and shown as a plain error page; what it reported never reaches the visitor.
- * A request that promises a body is dropped, because waiting for it would keep a worker busy.
+ * Answers each request with a page, one of the site's two static files, the reply to a form, or an error page.
+ * A failure is logged and shown as a plain error page; what it reported never reaches the visitor. A request that
+ * promises a body nobody reads is dropped, because waiting for it would keep a worker busy.
  */
 public final class SiteHandler implements HttpHandler {
     private static final System.Logger LOG = System.getLogger("com.zyproject.site");
-    /** The pages run no scripts and load nothing from other sites. */
-    private static final String CONTENT_POLICY = "default-src 'none'; style-src 'self'; img-src 'self'; "
+    /** The pages run no scripts, and load nothing but their own files and images. */
+    private static final String CONTENT_POLICY = "default-src 'none'; style-src 'self'; img-src 'self' https; "
             + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    private static final Pattern ADDRESS = Pattern.compile("[0-9a-fA-F:.]{2,45}");
+    /** How long, in seconds, the secret of the forms for signing in and up stays in its cookie. */
+    private static final long FORM_SECRET_AGE = 86_400;
 
+    private final SiteConfig config;
     private final SitePages pages;
     private final Assets assets;
+    private final VisitorActions actions;
+    private final Sessions sessions;
 
-    public SiteHandler(SitePages pages, Assets assets) {
+    public SiteHandler(SiteConfig config, SitePages pages, Assets assets, VisitorActions actions,
+                       Sessions sessions) {
+        this.config = config;
         this.pages = pages;
         this.assets = assets;
+        this.actions = actions;
+        this.sessions = sessions;
     }
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-        if (declaresBody(exchange.getRequestHeaders())) {
-            exchange.close();
-            return;
-        }
+        String method = exchange.getRequestMethod();
+        boolean post = method.equals("POST");
+        Visitor visitor = Visitor.NONE;
         Reply reply;
         try {
-            reply = route(exchange);
+            if (!post && declaresBody(exchange.getRequestHeaders())) {
+                exchange.close();
+                return;
+            }
+            visitor = visitor(exchange);
+            reply = post
+                    ? actions.handle(path(exchange), form(exchange), visitor, clientAddress(exchange), secure(exchange))
+                    : get(exchange, visitor);
         } catch (HttpException expected) {
-            reply = Reply.page(expected.status(), pages.error(expected.status(), expected.title(), expected.text()));
+            reply = Reply.page(expected.status(),
+                    pages.error(visitor, expected.status(), expected.title(), expected.text()));
         } catch (NotFoundException missing) {
-            HttpException noArticle = HttpException.noArticle();
-            reply = Reply.page(404, pages.error(404, noArticle.title(), noArticle.text()));
+            reply = Reply.page(404, pages.error(visitor, 404, "没有找到这篇文章", "它可能已经下线，或者地址写错了。"));
         } catch (RuntimeException failure) {
-            LOG.log(System.Logger.Level.ERROR, "The page " + exchange.getRequestURI() + " could not be built", failure);
-            reply = Reply.page(500, pages.error(500, "页面暂时无法显示", "请稍后再试。"));
+            LOG.log(System.Logger.Level.ERROR,
+                    "The request " + method + " " + exchange.getRequestURI() + " could not be answered", failure);
+            reply = Reply.page(500, pages.error(visitor, 500, "页面暂时无法显示", "请稍后再试。"));
         }
         // A HEAD reply carries the page's headers and none of its body.
-        send(exchange, exchange.getRequestMethod().equals("HEAD") ? reply.withoutBody() : reply);
+        send(exchange, method.equals("HEAD") ? reply.withoutBody() : reply);
     }
 
-    private Reply route(HttpExchange exchange) {
+    private Reply get(HttpExchange exchange, Visitor visitor) {
         String method = exchange.getRequestMethod();
         if (!method.equals("GET") && !method.equals("HEAD")) {
             throw HttpException.methodNotAllowed();
         }
-        return route(path(exchange), query(exchange.getRequestURI()));
-    }
-
-    private Reply route(String path, Map<String, String> query) {
+        String path = path(exchange);
+        Map<String, String> query = query(exchange.getRequestURI());
         if (path.equals("/")) {
-            return Reply.page(200, pages.home(page(query)));
+            return Reply.page(200, pages.home(visitor, page(query)));
         }
         if (path.equals("/search")) {
             String keyword = query.getOrDefault("q", "");
             // A search without words is the whole list, which lives at the home page.
-            return keyword.isBlank() ? Reply.redirect("/") : Reply.page(200, pages.search(keyword, page(query)));
+            return keyword.isBlank() ? Reply.redirect("/")
+                    : Reply.page(200, pages.search(visitor, keyword, page(query)));
+        }
+        if (path.equals("/login") || path.equals("/register")) {
+            return gate(path, exchange, visitor, query);
         }
         if (path.equals("/static/site.css")) {
             return assets.stylesheet();
@@ -79,18 +100,76 @@ public final class SiteHandler implements HttpHandler {
         }
         int page = page(query);
         if (path.startsWith("/category/")) {
-            return Reply.page(200, pages.category(decode(path.substring("/category/".length())), page));
+            return Reply.page(200, pages.category(visitor, decode(path.substring("/category/".length())), page));
         }
         if (path.startsWith("/tag/")) {
-            return Reply.page(200, pages.tag(decode(path.substring("/tag/".length())), page));
+            return Reply.page(200, pages.tag(visitor, decode(path.substring("/tag/".length())), page));
         }
         if (path.startsWith("/article/")) {
-            return Reply.page(200, pages.article(articleId(path.substring("/article/".length()))));
+            return Reply.page(200, pages.article(visitor, articleId(path.substring("/article/".length()))));
         }
         throw HttpException.noPage();
     }
 
-    /** Visitors send GET and HEAD, which carry no body, so a promised body is not from a browser opening a page. */
+    /**
+     * The page for signing in or signing up. Its form carries a secret that also sits in a cookie of the same
+     * browser, so the form only works there. Whoever is signed in already is sent on to where they were going.
+     */
+    private Reply gate(String path, HttpExchange exchange, Visitor visitor, Map<String, String> query) {
+        String back = VisitorActions.back(query.getOrDefault("back", "/"));
+        if (visitor.signedIn()) {
+            return Reply.redirect(path.equals("/login") ? back : "/");
+        }
+        // A secret the browser already holds is used again, so that a second page kept open keeps working.
+        String secret = Tokens.looksRight(visitor.csrf()) ? visitor.csrf() : Tokens.fresh();
+        String html = path.equals("/login") ? pages.signIn(secret, back, "") : pages.signUp(secret, "", "");
+        return Reply.page(200, html)
+                .withCookie(Cookies.set(Tokens.COOKIE, secret, FORM_SECRET_AGE, secure(exchange)));
+    }
+
+    /** Who is asking: the account of the session cookie while it is still good, and else a stranger. */
+    private Visitor visitor(HttpExchange exchange) {
+        String cookies = exchange.getRequestHeaders().getFirst("Cookie");
+        Optional<Sessions.Session> session = sessions.get(Cookies.value(cookies, Sessions.COOKIE));
+        if (session.isPresent()) {
+            return new Visitor(session.get().token(), session.get().user(), session.get().csrf());
+        }
+        String secret = Cookies.value(cookies, Tokens.COOKIE);
+        return new Visitor(null, null, Tokens.looksRight(secret) ? secret : null);
+    }
+
+    /** The form of a POST, whose body {@link SiteServer} has read. */
+    private static Form form(HttpExchange exchange) {
+        byte[] body = (byte[]) exchange.getAttribute(SiteServer.BODY);
+        return Form.parse(body == null ? new byte[0] : body,
+                exchange.getRequestHeaders().getFirst("Content-Type"));
+    }
+
+    /**
+     * Where the request came from. A reverse proxy is believed about it only when it is trusted, and then only
+     * when what it says has the shape of an address.
+     */
+    private String clientAddress(HttpExchange exchange) {
+        String peer = exchange.getRemoteAddress().getAddress().getHostAddress();
+        String forwarded = config.trustProxy() ? exchange.getRequestHeaders().getFirst("X-Forwarded-For") : null;
+        if (forwarded == null) {
+            return peer;
+        }
+        String first = forwarded.split(",", 2)[0].strip();
+        return ADDRESS.matcher(first).matches() ? first : peer;
+    }
+
+    /** Whether the request came encrypted: straight in, or through a trusted proxy that says it did. */
+    private boolean secure(HttpExchange exchange) {
+        String scheme = exchange.getRequestURI().getScheme();
+        if (scheme != null && scheme.equalsIgnoreCase("https")) {
+            return true;
+        }
+        String forwarded = config.trustProxy() ? exchange.getRequestHeaders().getFirst("X-Forwarded-Proto") : null;
+        return forwarded != null && forwarded.split(",", 2)[0].strip().equalsIgnoreCase("https");
+    }
+
+    /** GET and HEAD carry no body, so one that is promised is not from a browser opening a page. */
     private static boolean declaresBody(Headers headers) {
         String encoding = headers.getFirst("Transfer-Encoding");
         if (encoding != null && !encoding.isBlank()) {
@@ -166,6 +245,9 @@ public final class SiteHandler implements HttpHandler {
         }
         if (reply.location() != null) {
             headers.set("Location", reply.location());
+        }
+        if (reply.cookie() != null) {
+            headers.set("Set-Cookie", reply.cookie());
         }
         exchange.sendResponseHeaders(reply.status(), reply.body().length == 0 ? -1 : reply.body().length);
         try (OutputStream out = exchange.getResponseBody()) {

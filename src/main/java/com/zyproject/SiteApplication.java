@@ -7,15 +7,21 @@ import com.zyproject.jdbc.JdbcCategoryRepository;
 import com.zyproject.jdbc.JdbcCommentRepository;
 import com.zyproject.jdbc.JdbcLikeRepository;
 import com.zyproject.jdbc.JdbcTagRepository;
+import com.zyproject.jdbc.JdbcUserRepository;
 import com.zyproject.service.ArticleService;
+import com.zyproject.service.AuthService;
 import com.zyproject.service.CommentService;
 import com.zyproject.service.LikeService;
 import com.zyproject.service.TaxonomyService;
+import com.zyproject.security.PasswordHasher;
 import com.zyproject.site.Assets;
+import com.zyproject.site.Sessions;
 import com.zyproject.site.SiteConfig;
 import com.zyproject.site.SiteHandler;
 import com.zyproject.site.SitePages;
 import com.zyproject.site.SiteServer;
+import com.zyproject.site.Throttle;
+import com.zyproject.site.VisitorActions;
 import com.zyproject.ui.StartupError;
 
 import java.io.IOException;
@@ -42,16 +48,22 @@ public final class SiteApplication {
             throw failure;
         }
         var dataSource = database.dataSource();
-        SitePages pages = new SitePages(siteConfig,
-                new ArticleService(new JdbcArticleRepository(dataSource)),
-                new CommentService(new JdbcCommentRepository(dataSource)),
-                new LikeService(new JdbcLikeRepository(dataSource)),
+        AuthService accounts = new AuthService(new JdbcUserRepository(dataSource), new PasswordHasher());
+        ArticleService articles = new ArticleService(new JdbcArticleRepository(dataSource));
+        CommentService comments = new CommentService(new JdbcCommentRepository(dataSource));
+        LikeService likes = new LikeService(new JdbcLikeRepository(dataSource));
+        SitePages pages = new SitePages(siteConfig, articles, comments, likes,
                 new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)));
+        // A restart signs everybody out, because the sessions live in this process's memory.
+        Sessions sessions = new Sessions(accounts);
+        VisitorActions actions = new VisitorActions(pages, accounts, articles, comments, likes, sessions,
+                new Throttle());
         // Each request holds at most one connection, so fewer workers than pool seats keeps every request served.
         int workers = Math.max(2, Math.min(8, appConfig.maxPoolSize()));
         SiteServer server;
         try {
-            server = SiteServer.start(siteConfig, workers, new SiteHandler(pages, Assets.load()));
+            server = SiteServer.start(siteConfig, workers,
+                    new SiteHandler(siteConfig, pages, Assets.load(), actions, sessions));
         } catch (BindException failure) {
             database.close();
             System.err.println("无法启动网站：端口 " + siteConfig.port() + " 已经被占用。换一个端口再试，"

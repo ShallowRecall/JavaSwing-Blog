@@ -1,0 +1,27 @@
+package com.zyproject.site;
+
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.regex.Pattern;
+
+/** Secrets that travel in a cookie and in a form: 32 random bytes, written with characters a cookie can hold. */
+final class Tokens {
+    /** The cookie that carries the secret of the forms for a visitor without an account. */
+    static final String COOKIE = "blog_form";
+    private static final Pattern SHAPE = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private Tokens() {
+    }
+
+    static String fresh() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /** Whether a value has the shape of a secret made here, so that anything else found in its place is ignored. */
+    static boolean looksRight(String value) {
+        return value != null && SHAPE.matcher(value).matches();
+    }
+}

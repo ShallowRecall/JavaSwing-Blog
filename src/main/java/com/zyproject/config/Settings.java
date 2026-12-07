@@ -28,4 +28,18 @@ public final class Settings {
                     + variable + ") is not a whole number: " + value);
         }
     }
+
+    /** true or false, in either case; anything else is a mistake that is named. */
+    public static boolean booleanValue(Map<?, ?> properties, Map<String, String> environment,
+                                       String property, String variable, boolean fallback) {
+        String value = value(properties, environment, property, variable, Boolean.toString(fallback));
+        if (value.equalsIgnoreCase("true")) {
+            return true;
+        }
+        if (value.equalsIgnoreCase("false")) {
+            return false;
+        }
+        throw new IllegalArgumentException("Invalid boolean configuration: " + property + " (or " + variable
+                + ") is not true or false: " + value);
+    }
 }

@@ -14,6 +14,8 @@
   --accent-hover: #3451c6;
   --accent-soft: #e8ecfb;
   --on-accent: #ffffff;
+  --danger: #c5343c;
+  --danger-soft: #fcebec;
   --hover: #f2f3f5;
   --radius: 8px;
   --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI",
@@ -37,6 +39,8 @@
     --accent-hover: #9da9ff;
     --accent-soft: #2a3150;
     --on-accent: #12163a;
+    --danger: #f08a8e;
+    --danger-soft: #3a2528;
     --hover: #272a2f;
   }
 }
@@ -240,6 +244,74 @@ a:hover {
 
 .search button:hover {
   color: var(--accent);
+}
+
+/* Account */
+
+.account {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 33px;
+}
+
+.account__in {
+  display: inline-flex;
+  align-items: center;
+  height: 33px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color 0.15s ease-out, color 0.15s ease-out;
+}
+
+.account__in:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.account__who {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.account__name {
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account form {
+  display: flex;
+}
+
+.account button {
+  height: 33px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color 0.15s ease-out, color 0.15s ease-out;
+}
+
+.account button:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 /* Pages */
@@ -653,10 +725,39 @@ a.chip:hover {
 .likes {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   color: var(--ink-2);
   font-size: 14px;
+}
+
+.likes__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 33px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease-out, background-color 0.15s ease-out,
+    color 0.15s ease-out;
+}
+
+.likes__button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.likes__button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .comments {
@@ -684,6 +785,37 @@ a.chip:hover {
   padding: 20px 0;
   color: var(--ink-3);
   font-size: 15px;
+}
+
+.comments__join {
+  margin: 0;
+  padding: 20px 0;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.comment-form {
+  display: grid;
+  gap: 12px;
+  padding: 20px 0 8px;
+}
+
+.comment-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.comment-form__as {
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.comment-form__as strong {
+  color: var(--ink-2);
+  font-weight: 600;
 }
 
 .comment {
@@ -734,6 +866,107 @@ a.chip:hover {
   min-height: 36px;
   color: var(--ink-2);
   font-size: 15px;
+}
+
+/* Forms */
+
+.gate {
+  max-width: 440px;
+  margin: 16px auto 0;
+  padding: 32px;
+}
+
+.gate__title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.gate__lead {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.gate__form {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.gate__form .button {
+  width: 100%;
+  min-height: 40px;
+}
+
+.gate__aside {
+  margin: 20px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: center;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field label {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field input,
+.field textarea {
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
+}
+
+.field input {
+  height: 40px;
+}
+
+.field textarea {
+  min-height: 120px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.field input:focus-visible,
+.field textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
+  color: var(--ink-3);
+}
+
+.field__hint {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.problem {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 /* Error page and footer */
@@ -829,6 +1062,10 @@ a.chip:hover {
     order: 2;
     flex: 1;
     width: auto;
+  }
+
+  .account__name {
+    display: none;
   }
 
   .page-heading__title {

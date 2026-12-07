@@ -12,6 +12,7 @@ import com.zyproject.jdbc.JdbcCategoryRepository;
 import com.zyproject.jdbc.JdbcCommentRepository;
 import com.zyproject.jdbc.JdbcLikeRepository;
 import com.zyproject.jdbc.JdbcTagRepository;
+import com.zyproject.jdbc.JdbcUserRepository;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.CommentService;
 import com.zyproject.service.LikeService;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import javax.sql.DataSource;
 import java.net.URI;
+import java.time.Instant;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -28,6 +30,8 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The site on top of the real repositories, from the rows they store to the page a browser receives. */
@@ -45,11 +49,12 @@ class SiteIT {
         new LikeService(TestDatabase.likes()).like(author, article.id());
 
         SiteConfig config = new SiteConfig("127.0.0.1", 0, "博客", "简介");
-        SitePages pages = new SitePages(config, new ArticleService(new JdbcArticleRepository(dataSource)),
+        SiteHandler handler = SiteWiring.handler(config, new ArticleService(new JdbcArticleRepository(dataSource)),
                 new CommentService(new JdbcCommentRepository(dataSource)),
                 new LikeService(new JdbcLikeRepository(dataSource)),
-                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)));
-        try (SiteServer server = SiteServer.start(config, 2, new SiteHandler(pages, Assets.load()))) {
+                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
+                new JdbcUserRepository(dataSource), Instant::now);
+        try (SiteServer server = SiteServer.start(config, 2, handler)) {
             HttpClient client = HttpClient.newHttpClient();
             String home = get(client, server, "/");
             String page = get(client, server, "/article/" + article.id());
@@ -72,6 +77,67 @@ class SiteIT {
 
             assertEquals(404, offline.statusCode());
             assertFalse(get(client, server, "/").contains("集成测试文章"));
+        }
+    }
+
+    @Test
+    void aReaderSignsUpCommentsLikesAndSignsInAgainThroughTheRealRepositories() throws Exception {
+        DataSource dataSource = TestDatabase.dataSource();
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        Category category = TestDatabase.categories().findAll().get(0);
+        Article article = TestDatabase.articles().save(new Article(0, author.id(), "读者来看的文章 <b>", "正文",
+                ArticleStatus.PUBLISHED, category, Set.of(), null, null));
+        SiteConfig config = new SiteConfig("127.0.0.1", 0, "博客", "简介");
+        SiteHandler handler = SiteWiring.handler(config, new ArticleService(new JdbcArticleRepository(dataSource)),
+                new CommentService(new JdbcCommentRepository(dataSource)),
+                new LikeService(new JdbcLikeRepository(dataSource)),
+                new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
+                new JdbcUserRepository(dataSource), Instant::now);
+        try (SiteServer server = SiteServer.start(config, 2, handler)) {
+            Browser browser = new Browser().visits(server);
+
+            HttpResponse<String> made = browser.signUp("reader.one", TestDatabase.PASSWORD, TestDatabase.PASSWORD);
+
+            assertEquals(303, made.statusCode(), made.body());
+            String first = browser.session();
+            assertNotNull(first);
+            assertEquals(Role.READER, TestDatabase.users().findByUsername("reader.one").orElseThrow().roles()
+                    .iterator().next());
+            assertTrue(browser.body("/").contains("<span class=\"account__name\">reader.one</span>"));
+
+            String page = browser.body("/article/" + article.id());
+            String csrf = Browser.secretOf(page);
+            HttpResponse<String> comment = browser.post("/article/" + article.id() + "/comments", "csrf", csrf,
+                    "content", "通过网站写的评论 & 更多");
+
+            assertEquals(303, comment.statusCode(), comment.body());
+            assertEquals(1, new CommentService(TestDatabase.comments()).list(article.id()).size());
+            assertTrue(browser.body("/article/" + article.id())
+                    .contains("<p class=\"comment__content\">通过网站写的评论 &amp; 更多</p>"));
+
+            HttpResponse<String> liked = browser.post("/article/" + article.id() + "/like", "csrf", csrf);
+
+            assertEquals(303, liked.statusCode());
+            assertEquals(1, TestDatabase.likes().count(article.id()));
+            assertTrue(browser.body("/article/" + article.id()).contains("aria-pressed=\"true\""));
+
+            HttpResponse<String> out = browser.post("/logout", "csrf", csrf);
+
+            assertEquals(303, out.statusCode());
+            assertTrue(browser.body("/").contains("class=\"account__in\" href=\"/login\">登录"));
+            HttpResponse<String> in = browser.post("/login", "csrf", browser.formSecret(), "username", "reader.one",
+                    "password", TestDatabase.PASSWORD);
+            assertEquals(303, in.statusCode(), in.body());
+            assertNotEquals(first, browser.session());
+            assertTrue(browser.body("/").contains("<span class=\"account__name\">reader.one</span>"));
+
+            browser.session(null);
+            HttpResponse<String> again = browser.post("/register", "csrf", browser.formSecret(), "username",
+                    "READER.ONE", "password", TestDatabase.PASSWORD, "confirm", TestDatabase.PASSWORD);
+
+            // Names differ only by case for the database, so this is the same name.
+            assertEquals(400, again.statusCode());
+            assertTrue(again.body().contains("这个用户名已经被用了"));
         }
     }
 

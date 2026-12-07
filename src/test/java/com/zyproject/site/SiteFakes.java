@@ -6,15 +6,21 @@ import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.Category;
 import com.zyproject.domain.Comment;
 import com.zyproject.domain.PageResult;
+import com.zyproject.domain.Role;
 import com.zyproject.domain.Tag;
+import com.zyproject.domain.User;
 import com.zyproject.repository.ArticleRepository;
 import com.zyproject.repository.CommentRepository;
+import com.zyproject.repository.DataAccessException;
 import com.zyproject.repository.LikeRepository;
+import com.zyproject.repository.UserRepository;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -105,9 +111,13 @@ final class SiteFakes {
             return rows.stream().filter(comment -> comment.articleId() == articleId).toList();
         }
 
+        /** Keeps what was sent under the name of the reader who sent it, and stamps it with the start of 1970. */
         @Override
         public Comment save(Comment comment) {
-            throw new UnsupportedOperationException();
+            Comment saved = new Comment(rows.size() + 1L, comment.articleId(), comment.authorId(),
+                    comment.authorName(), comment.content(), Instant.EPOCH);
+            rows.add(saved);
+            return saved;
         }
 
         @Override
@@ -116,27 +126,61 @@ final class SiteFakes {
         }
     }
 
+    /** Likes a test sets up by hand in {@link #counts}, and the ones readers of the test add and take back. */
     static final class Likes implements LikeRepository {
         final Map<Long, Long> counts = new HashMap<>();
+        final Set<String> who = new HashSet<>();
 
         @Override
         public boolean exists(long articleId, long userId) {
-            throw new UnsupportedOperationException();
+            return who.contains(articleId + "/" + userId);
         }
 
         @Override
         public boolean add(long articleId, long userId) {
-            throw new UnsupportedOperationException();
+            return who.add(articleId + "/" + userId);
         }
 
         @Override
         public boolean remove(long articleId, long userId) {
-            throw new UnsupportedOperationException();
+            return who.remove(articleId + "/" + userId);
         }
 
         @Override
         public long count(long articleId) {
-            return counts.getOrDefault(articleId, 0L);
+            return counts.getOrDefault(articleId, 0L)
+                    + who.stream().filter(pair -> pair.startsWith(articleId + "/")).count();
+        }
+    }
+
+    /** Accounts in memory. A name is refused a second time the way the unique key of the table refuses it. */
+    static final class Users implements UserRepository {
+        final Map<String, User> rows = new LinkedHashMap<>();
+
+        @Override
+        public Optional<User> findByUsername(String username) {
+            return rows.values().stream().filter(user -> user.username().equalsIgnoreCase(username)).findFirst();
+        }
+
+        @Override
+        public Optional<User> findById(long id) {
+            return rows.values().stream().filter(user -> user.id() == id).findFirst();
+        }
+
+        @Override
+        public User create(String username, String passwordHash, Role role) {
+            if (findByUsername(username).isPresent()) {
+                throw new DataAccessException("Database operation failed: create user",
+                        new SQLException("Duplicate entry '" + username + "' for key 'uq_users_username'"));
+            }
+            User user = new User(rows.size() + 1L, username, passwordHash, Set.of(role), true);
+            rows.put(username, user);
+            return user;
+        }
+
+        void setEnabled(String username, boolean enabled) {
+            User user = rows.get(username);
+            rows.put(username, new User(user.id(), user.username(), user.passwordHash(), user.roles(), enabled));
         }
     }
 }

@@ -5,10 +5,11 @@ import com.zyproject.config.Settings;
 import java.util.Map;
 
 /**
- * Where the public site listens and what it is called. Each value comes from its blog.site.* system property,
- * then its BLOG_SITE_* environment variable, and then the default.
+ * Where the public site listens, what it is called, and whether a reverse proxy in front of it is believed about
+ * where each request comes from. Each value comes from its blog.site.* system property, then its BLOG_SITE_*
+ * environment variable, and then the default.
  */
-public record SiteConfig(String bindAddress, int port, String title, String description) {
+public record SiteConfig(String bindAddress, int port, String title, String description, boolean trustProxy) {
     public SiteConfig {
         if (bindAddress == null || bindAddress.isBlank()) {
             throw new IllegalArgumentException("bindAddress is required");
@@ -18,6 +19,11 @@ public record SiteConfig(String bindAddress, int port, String title, String desc
         }
         title = title == null || title.isBlank() ? "JavaSwing Blog" : title.strip();
         description = description == null ? "" : description.strip();
+    }
+
+    /** A site reached directly: nobody is in front of it who could be believed about where a request comes from. */
+    public SiteConfig(String bindAddress, int port, String title, String description) {
+        this(bindAddress, port, title, description, false);
     }
 
     public static SiteConfig fromSystemProperties() {
@@ -30,7 +36,9 @@ public record SiteConfig(String bindAddress, int port, String title, String desc
                 Settings.intValue(properties, environment, "blog.site.port", "BLOG_SITE_PORT", 8080),
                 Settings.value(properties, environment, "blog.site.title", "BLOG_SITE_TITLE", "JavaSwing Blog"),
                 Settings.value(properties, environment, "blog.site.description", "BLOG_SITE_DESCRIPTION",
-                        "记录、思考与分享"));
+                        "记录、思考与分享"),
+                Settings.booleanValue(properties, environment, "blog.site.trust-proxy", "BLOG_SITE_TRUST_PROXY",
+                        false));
     }
 
     /** Where a browser on this machine finds the site that listens on the given port. */

@@ -39,7 +39,7 @@ class SiteHandlerTest {
     private static final Tag JAVA = new Tag(1, "Java", "java", "");
     private static final Instant MONDAY = Instant.parse("2026-12-07T08:00:00Z");
     private static final String NOTES_PATH = "/category/%E5%AD%A6%E4%B9%A0";
-    private static final String CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'self'; img-src 'self'; "
+    private static final String CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'self'; img-src 'self' https; "
             + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
     private final SiteFakes.Articles articles = new SiteFakes.Articles();
@@ -54,9 +54,9 @@ class SiteHandlerTest {
     @BeforeEach
     void start() throws IOException {
         SiteConfig config = new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介");
-        SitePages pages = new SitePages(config, new ArticleService(articles), new CommentService(comments),
-                new LikeService(likes), new TaxonomyService(() -> categories, () -> tags));
-        server = SiteServer.start(config, 2, new SiteHandler(pages, Assets.load()));
+        server = SiteServer.start(config, 2, SiteWiring.handler(config, new ArticleService(articles),
+                new CommentService(comments), new LikeService(likes),
+                new TaxonomyService(() -> categories, () -> tags), new SiteFakes.Users(), Instant::now));
     }
 
     @AfterEach
