@@ -445,6 +445,14 @@ final class Templates {
 
     /** A page to sign in by. back is where the visitor was going, and secret is repeated in the form. */
     String signIn(String secret, String back, String problem) {
+        return signIn(secret, back, problem, null);
+    }
+
+    /**
+     * A page to sign in by. Besides the problem, trouble is HTML that goes under the form and says what can be
+     * done about it, such as asking again for the letter that confirms an address.
+     */
+    String signIn(String secret, String back, String problem, String trouble) {
         return gate("登录", "登录后可以评论，也可以喜欢文章。", "/login", secret, problem, """
                 <input type="hidden" name="back" value="%s">
                 <div class="field">
@@ -456,18 +464,42 @@ final class Templates {
                 <label for="password">密码</label>
                 <input id="password" name="password" type="password" autocomplete="current-password" required>
                 </div>
-                """.formatted(Html.esc(back)), "还没有账号？<a href=\"/register\">注册</a>");
+                """.formatted(Html.esc(back)), trouble == null ? "还没有账号？<a href=\"/register\">注册</a>" : trouble);
     }
 
-    /** A page to sign up by. The username comes back when the form is refused; the passwords never do. */
+    /** The page of a site where nobody signs up by themselves for now. */
+    String signUpClosed() {
+        return """
+                <section class="gate panel">
+                <h1 class="gate__title">注册</h1>
+                <p class="gate__lead">现在暂时不开放注册。已经有账号的可以直接登录。</p>
+                <p class="gate__aside"><a class="button" href="/login">登录</a></p>
+                </section>
+                """;
+    }
+
+    /** A page to sign up by where no address is asked for; see the one below. */
     String signUp(String secret, String username, String problem) {
-        return gate("注册", "注册后可以评论，也可以喜欢文章。", "/register", secret, problem, """
+        return signUp(secret, username, "", problem, false);
+    }
+
+    /**
+     * A page to sign up by. The username and the address come back when the form is refused; the passwords never
+     * do. With asksAddress the form also asks for an address to mail the confirmation to.
+     */
+    String signUp(String secret, String username, String email, String problem, boolean asksAddress) {
+        return gate("注册", asksAddress
+                        ? "注册后可以评论，也可以喜欢文章。我们先给邮箱发一封确认信，打开里面的链接、点一下确认，"
+                        + "账号才能用。"
+                        : "注册后可以评论，也可以喜欢文章。",
+                "/register", secret, problem, """
                 <div class="field">
                 <label for="username">用户名</label>
                 <input id="username" name="username" type="text" value="%s" autocomplete="username"
                 autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="username-hint">
                 <p class="field__hint" id="username-hint">2 到 32 个字，以字母或汉字开头。</p>
                 </div>
+                %s
                 <div class="field">
                 <label for="password">密码</label>
                 <input id="password" name="password" type="password" autocomplete="new-password" minlength="8"
@@ -478,7 +510,64 @@ final class Templates {
                 <label for="confirm">再输一次密码</label>
                 <input id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" required>
                 </div>
-                """.formatted(Html.esc(username)), "已经有账号？<a href=\"/login\">登录</a>");
+                """.formatted(Html.esc(username), asksAddress ? addressField(email) : ""),
+                "已经有账号？<a href=\"/login\">登录</a>");
+    }
+
+    private static String addressField(String email) {
+        return """
+                <div class="field">
+                <label for="email">邮箱</label>
+                <input id="email" name="email" type="email" value="%s" maxlength="254" required autocomplete="email"
+                aria-describedby="email-hint">
+                <p class="field__hint" id="email-hint">只用来收确认邮件，不会显示在网站上。</p>
+                </div>
+                """.formatted(Html.esc(email));
+    }
+
+    /**
+     * The page that tells of the letter which confirms an address, with the form to ask for it again. problem
+     * says what went wrong with the link that was opened or with the letter that was to be sent, and the address
+     * comes back when the form was refused.
+     */
+    String verify(String secret, String email, String problem) {
+        return """
+                <section class="gate panel">
+                <h1 class="gate__title">确认邮箱</h1>
+                <p class="gate__lead">注册时填的邮箱会收到一封确认邮件，打开里面的链接，再点页面上的按钮，账号就能用了。
+                链接发出后 24 小时内有效。</p>
+                %s
+                <form class="gate__form" action="/verify" method="post">
+                <input type="hidden" name="csrf" value="%s">
+                %s
+                <button class="button" type="submit">再发一封</button>
+                </form>
+                <p class="gate__aside">没收到的话，看看垃圾邮件夹，或者填注册时用的邮箱再发一封。</p>
+                </section>
+                """.formatted(problem.isEmpty() ? "" : "<p class=\"problem\" role=\"alert\">" + Html.esc(problem)
+                + "</p>", Html.esc(secret), addressField(email));
+    }
+
+    /**
+     * The page a good link opens: one button, which confirms the address and signs the browser in. The token
+     * travels in the form rather than being used by the page itself, so that a mail program looking at the link
+     * before its reader does uses nothing up. The button switches accounts when the browser is signed in already.
+     */
+    String confirmAddress(String secret, String token, boolean switchesAccount) {
+        return """
+                <section class="gate panel">
+                <h1 class="gate__title">确认邮箱</h1>
+                <p class="gate__lead">链接是对的。点下面的按钮，确认邮箱并登录。</p>
+                <form class="gate__form" action="/verify" method="post">
+                <input type="hidden" name="csrf" value="%s">
+                <input type="hidden" name="token" value="%s">
+                <button class="button" type="submit">确认邮箱并登录</button>
+                </form>
+                <p class="gate__aside">%s</p>
+                </section>
+                """.formatted(Html.esc(secret), Html.esc(token), switchesAccount
+                ? "这个浏览器现在登录的账号，会被换成这次确认的账号。不是你注册的，关掉这个页面就行。"
+                : "不是你注册的？关掉这个页面就行，账号不会启用。");
     }
 
     private String gate(String title, String lead, String action, String secret, String problem, String fields,

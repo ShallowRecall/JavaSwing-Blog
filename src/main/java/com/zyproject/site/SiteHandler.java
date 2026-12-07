@@ -4,6 +4,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.zyproject.domain.Image;
+import com.zyproject.domain.User;
 import com.zyproject.service.ImageService;
 import com.zyproject.service.NotFoundException;
 
@@ -85,8 +86,9 @@ public final class SiteHandler implements HttpHandler {
         } catch (NotFoundException missing) {
             reply = Reply.page(404, pages.error(visitor, 404, "没有找到这篇文章", "它可能已经下线，或者地址写错了。"));
         } catch (RuntimeException failure) {
+            // The path alone: the query of the page that confirms an address carries a token that may still work.
             LOG.log(System.Logger.Level.ERROR,
-                    "The request " + method + " " + exchange.getRequestURI() + " could not be answered", failure);
+                    "The request " + method + " " + path(exchange) + " could not be answered", failure);
             reply = Reply.page(500, pages.error(visitor, 500, "页面暂时无法显示", "请稍后再试。"));
         }
         // A HEAD reply carries the page's headers and none of its body.
@@ -112,6 +114,9 @@ public final class SiteHandler implements HttpHandler {
         }
         if (path.equals("/login") || path.equals("/register")) {
             return gate(path, exchange, visitor, query);
+        }
+        if (path.equals("/verify")) {
+            return verify(exchange, visitor, query);
         }
         if (path.equals("/static/site.css")) {
             return assets.stylesheet();
@@ -170,17 +175,47 @@ public final class SiteHandler implements HttpHandler {
     /**
      * The page for signing in or signing up. Its form carries a secret that also sits in a cookie of the same
      * browser, so the form only works there. Whoever is signed in already is sent on to where they were going.
+     * Where sign-up is closed, the page says so instead of offering the form.
      */
     private Reply gate(String path, HttpExchange exchange, Visitor visitor, Map<String, String> query) {
         String back = VisitorActions.back(query.getOrDefault("back", "/"));
         if (visitor.signedIn()) {
             return Reply.redirect(path.equals("/login") ? back : "/");
         }
+        if (path.equals("/register") && config.signUp() == SignUpMode.CLOSED) {
+            return Reply.page(200, pages.signUpClosed());
+        }
         // A secret the browser already holds is used again, so that a second page kept open keeps working.
         String secret = Tokens.looksRight(visitor.csrf()) ? visitor.csrf() : Tokens.fresh();
         String html = path.equals("/login") ? pages.signIn(secret, back, "") : pages.signUp(secret, "", "");
         return Reply.page(200, html)
                 .withCookie(Cookies.set(Tokens.COOKIE, secret, FORM_SECRET_AGE, secure(exchange)));
+    }
+
+    /**
+     * The page about the letter that confirms an address, where sign-up asks for one. Opened with the token of a
+     * letter that is still good, it holds the one button that confirms the address and signs the browser in as
+     * that account, whoever it was signed in as. The token is only looked up here and not used, so that a mail
+     * program opening the link before its reader does uses nothing up. A token that is wrong, used or run out
+     * gets the page that says so, with the form that asks for the letter again.
+     */
+    private Reply verify(HttpExchange exchange, Visitor visitor, Map<String, String> query) {
+        if (config.signUp() != SignUpMode.VERIFIED) {
+            throw HttpException.noPage();
+        }
+        String token = query.getOrDefault("token", "");
+        if (token.isEmpty() && visitor.signedIn()) {
+            return Reply.redirect("/");
+        }
+        // A secret the browser already holds is used again, so that a second page kept open keeps working.
+        String secret = Tokens.looksRight(visitor.csrf()) ? visitor.csrf() : Tokens.fresh();
+        String html = token.isEmpty() ? pages.verify(secret, "", "")
+                : actions.behind(token).isPresent() ? pages.confirmAddress(secret, token, visitor.signedIn())
+                : pages.verifyBadLink(secret);
+        Reply reply = Reply.page(200, html);
+        // The secret of a form is kept in a cookie for a stranger alone; a session carries its own.
+        return visitor.signedIn() ? reply
+                : reply.withCookie(Cookies.set(Tokens.COOKIE, secret, FORM_SECRET_AGE, secure(exchange)));
     }
 
     /**

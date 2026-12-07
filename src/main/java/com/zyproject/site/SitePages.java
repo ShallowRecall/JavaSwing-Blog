@@ -122,6 +122,7 @@ public final class SitePages {
                 User-agent: *
                 Disallow: /login
                 Disallow: /register
+                Disallow: /verify
 
                 Sitemap: %s/sitemap.xml
                 """.formatted(siteUrl);
@@ -157,16 +158,76 @@ public final class SitePages {
                 List.of(), null, visitor, ""), templates.error(status, title, text));
     }
 
+    /** The settings of the site these pages are made for, which say who may sign up and where the site is. */
+    SiteConfig config() {
+        return config;
+    }
+
+    /** The sign-in page, which does not point at the sign-up form where there is none; see {@link SignUpMode}. */
     public String signIn(String secret, String back, String problem) {
         return templates.document(new Templates.Frame(config.title(), "登录 · " + config.title(),
                 "登录后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE, ""),
-                templates.signIn(secret, back, problem));
+                templates.signIn(secret, back, problem,
+                        config.signUp() == SignUpMode.CLOSED ? "现在暂时不开放注册。" : null));
     }
 
+    /**
+     * The sign-in page for an account whose address has not been confirmed yet, which says so and offers to send
+     * the letter again. back is where the visitor was going.
+     */
+    public String signInUnconfirmed(String secret, String back) {
+        return templates.document(new Templates.Frame(config.title(), "登录 · " + config.title(),
+                "登录后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE, ""),
+                templates.signIn(secret, back, "这个账号还没有确认邮箱，确认之后才能登录。",
+                        "还没收到确认邮件？<a href=\"/verify\">再发一封</a>"));
+    }
+
+    /** The sign-up page. The form asks for an address only where sign-up needs one confirmed; see {@link SignUpMode}. */
     public String signUp(String secret, String username, String problem) {
+        return signUp(secret, username, "", problem);
+    }
+
+    /** The sign-up page. The address comes back with the username when the form is refused, as that does. */
+    public String signUp(String secret, String username, String email, String problem) {
         return templates.document(new Templates.Frame(config.title(), "注册 · " + config.title(),
                 "注册后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE, ""),
-                templates.signUp(secret, username, problem));
+                templates.signUp(secret, username, email, problem, config.signUp() == SignUpMode.VERIFIED));
+    }
+
+    /** The page that stands in for the sign-up form where sign-up is closed. */
+    public String signUpClosed() {
+        return templates.document(new Templates.Frame(config.title(), "注册 · " + config.title(),
+                "现在暂时不开放注册。", "", List.of(), null, Visitor.NONE, ""), templates.signUpClosed());
+    }
+
+    /** What the page says of a link that confirms nothing: wrong, used already, or run out. */
+    private static final String LINK_THAT_DID_NOT_WORK = "这个链接不对、已经用过，或者已经过期。如果刚刚已经点过确认，"
+            + "现在就已经登录了，可以回首页；账号还没确认的话，填注册时用的邮箱再发一封。";
+
+    /**
+     * The page about the letter that confirms an address, with the form that asks for it again. problem says what
+     * went wrong with the letter that was to be sent, and the address comes back when the form was refused.
+     */
+    public String verify(String secret, String email, String problem) {
+        return verifyPage(templates.verify(secret, email, problem));
+    }
+
+    /** The page about the letter for a link that confirms nothing, which says so and offers to send it again. */
+    public String verifyBadLink(String secret) {
+        return verifyPage(templates.verify(secret, "", LINK_THAT_DID_NOT_WORK));
+    }
+
+    /**
+     * The page a good link opens, with the one button that confirms the address and signs in. The button switches
+     * accounts when the browser is signed in already.
+     */
+    public String confirmAddress(String secret, String token, boolean switchesAccount) {
+        return verifyPage(templates.confirmAddress(secret, token, switchesAccount));
+    }
+
+    private String verifyPage(String body) {
+        return templates.document(new Templates.Frame(config.title(), "确认邮箱 · " + config.title(),
+                "打开确认邮件里的链接，点一下确认，账号就能用。", "", List.of(), null, Visitor.NONE, ""), body);
     }
 
     private String headingForHome() {
