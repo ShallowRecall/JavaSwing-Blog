@@ -59,7 +59,8 @@ public final class SiteHandler implements HttpHandler {
             }
             visitor = visitor(exchange);
             reply = post
-                    ? actions.handle(path(exchange), form(exchange), visitor, clientAddress(exchange), secure(exchange))
+                    ? actions.handle(path(exchange), form(exchange), visitor, siteUrl(exchange),
+                    clientAddress(exchange), secure(exchange))
                     : get(exchange, visitor);
         } catch (HttpException expected) {
             reply = Reply.page(expected.status(),
@@ -82,14 +83,15 @@ public final class SiteHandler implements HttpHandler {
         }
         String path = path(exchange);
         Map<String, String> query = query(exchange.getRequestURI());
+        String siteUrl = siteUrl(exchange);
         if (path.equals("/")) {
-            return Reply.page(200, pages.home(visitor, page(query)));
+            return Reply.page(200, pages.home(siteUrl, visitor, page(query)));
         }
         if (path.equals("/search")) {
             String keyword = query.getOrDefault("q", "");
             // A search without words is the whole list, which lives at the home page.
             return keyword.isBlank() ? Reply.redirect("/")
-                    : Reply.page(200, pages.search(visitor, keyword, page(query)));
+                    : Reply.page(200, pages.search(siteUrl, visitor, keyword, page(query)));
         }
         if (path.equals("/login") || path.equals("/register")) {
             return gate(path, exchange, visitor, query);
@@ -105,17 +107,26 @@ public final class SiteHandler implements HttpHandler {
             return assets.drawing();
         }
         if (path.equals("/feed.xml")) {
-            return Reply.content(Feed.TYPE, pages.feed(siteUrl(exchange)).getBytes(StandardCharsets.UTF_8));
+            return Reply.content(Feed.TYPE, pages.feed(siteUrl).getBytes(StandardCharsets.UTF_8));
+        }
+        if (path.equals("/robots.txt")) {
+            return Reply.content("text/plain; charset=utf-8",
+                    pages.robots(siteUrl).getBytes(StandardCharsets.UTF_8));
+        }
+        if (path.equals("/sitemap.xml")) {
+            return Reply.content(Sitemap.TYPE, pages.sitemap(siteUrl).getBytes(StandardCharsets.UTF_8));
         }
         int page = page(query);
         if (path.startsWith("/category/")) {
-            return Reply.page(200, pages.category(visitor, decode(path.substring("/category/".length())), page));
+            return Reply.page(200,
+                    pages.category(siteUrl, visitor, decode(path.substring("/category/".length())), page));
         }
         if (path.startsWith("/tag/")) {
-            return Reply.page(200, pages.tag(visitor, decode(path.substring("/tag/".length())), page));
+            return Reply.page(200, pages.tag(siteUrl, visitor, decode(path.substring("/tag/".length())), page));
         }
         if (path.startsWith("/article/")) {
-            return Reply.page(200, pages.article(visitor, articleId(path.substring("/article/".length()))));
+            return Reply.page(200,
+                    pages.article(siteUrl, visitor, articleId(path.substring("/article/".length()))));
         }
         throw HttpException.noPage();
     }
@@ -138,8 +149,9 @@ public final class SiteHandler implements HttpHandler {
 
     /**
      * Where the site is, as the request names it: the host that was asked for and the scheme it came over. The
-     * feed needs the whole address, because its links are read by a program that has no page to resolve them
-     * against. A host that is not one falls back to the address the site listens on.
+     * feed, the sitemap, and the address a page names as its own all need the whole address, because each is read
+     * where there is no page to resolve a relative one against. A host that is not one falls back to the address
+     * the site listens on.
      */
     private String siteUrl(HttpExchange exchange) {
         String host = exchange.getRequestHeaders().getFirst("Host");

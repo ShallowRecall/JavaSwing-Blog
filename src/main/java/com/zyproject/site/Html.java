@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Turns stored text into text that is safe to put in a page. */
 final class Html {
@@ -63,6 +64,13 @@ final class Html {
             }
         }
         return out.toString();
+    }
+
+    private static final Pattern UNPRINTABLE = Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]");
+
+    /** Text for an element of an XML document: escaped, and without the control characters XML has no way to write. */
+    static String xml(String text) {
+        return esc(UNPRINTABLE.matcher(text).replaceAll("")).strip();
     }
 
     static String date(Instant instant) {

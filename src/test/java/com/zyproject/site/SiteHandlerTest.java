@@ -15,7 +15,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.w3c.dom.Document;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
@@ -25,6 +29,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import javax.xml.parsers.DocumentBuilderFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -425,9 +430,14 @@ class SiteHandlerTest {
     }
 
     private String askedWithHost(String host) throws IOException {
+        return askedWithHost(host, "/feed.xml");
+    }
+
+    /** The whole reply to a request that names the host, read from the socket so that the header can be set. */
+    private String askedWithHost(String host, String path) throws IOException {
         try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.port())) {
             socket.setSoTimeout(10_000);
-            socket.getOutputStream().write(("GET /feed.xml HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+            socket.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
                     .getBytes(StandardCharsets.ISO_8859_1));
             return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         }
@@ -499,6 +509,85 @@ class SiteHandlerTest {
             logger.setLevel(before);
             articles.failure = null;
         }
+    }
+
+    @Test
+    void everyPageASearchEngineMayListNamesItsOwnWholeAddress() throws Exception {
+        for (int i = 0; i < 12; i++) {
+            articles.add(ArticleStatus.PUBLISHED, "文章 " + i, "讲 Java 的内容 " + i, NOTES, MONDAY.plusSeconds(3_600L * i),
+                    JAVA);
+        }
+        long article = 1;
+        String site = "http://127.0.0.1:" + server.port();
+        String canonical = "<link rel=\"canonical\" href=\"";
+        String noindex = "<meta name=\"robots\" content=\"noindex\">";
+
+        assertTrue(body("/").contains(canonical + site + "/\">"));
+        assertTrue(body("/?page=2").contains(canonical + site + "/?page=2\">"));
+        assertTrue(body(NOTES_PATH).contains(canonical + site + NOTES_PATH + "\">"));
+        assertTrue(body(NOTES_PATH + "?page=2").contains(canonical + site + NOTES_PATH + "?page=2\">"));
+        assertTrue(body("/tag/java?page=2").contains(canonical + site + "/tag/java?page=2\">"));
+        // The ampersand of a query is written for the attribute it sits in.
+        assertTrue(body("/search?q=Java&page=2").contains(canonical + site + "/search?q=Java&amp;page=2\">"));
+        assertTrue(body("/article/" + article).contains(canonical + site + "/article/" + article + "\">"));
+        assertFalse(body("/article/" + article).contains(noindex));
+
+        // The ways in, and a page that went wrong, are for a visitor and not for a listing.
+        for (String path : List.of("/login", "/register")) {
+            assertTrue(body(path).contains(noindex), path);
+            assertFalse(body(path).contains("rel=\"canonical\""), path);
+        }
+        HttpResponse<String> missing = get("GET", "/nope");
+        assertTrue(missing.body().contains(noindex));
+        assertFalse(missing.body().contains("rel=\"canonical\""));
+    }
+
+    @Test
+    void crawlersAreToldWhatTheyMayListAndWhereEveryArticleIs() throws Exception {
+        long older = articles.add(ArticleStatus.PUBLISHED, "较早的文章", "内容", NOTES, MONDAY);
+        long newer = articles.add(ArticleStatus.PUBLISHED, "最新的文章", "内容", NOTES, MONDAY.plusSeconds(3_600));
+        // Approved a day after it was written, so the approval is its last change.
+        long approvedLater = published("后来才通过的文章", MONDAY, MONDAY.plusSeconds(86_400), MONDAY);
+        articles.add(ArticleStatus.DRAFT, "草稿标题", "内容", NOTES, MONDAY.plusSeconds(60));
+        String site = "http://127.0.0.1:" + server.port();
+
+        HttpResponse<String> robots = get("GET", "/robots.txt");
+
+        assertEquals(200, robots.statusCode());
+        assertEquals("text/plain; charset=utf-8", robots.headers().firstValue("Content-Type").orElse(""));
+        assertEquals("GET, HEAD", robots.headers().firstValue("Allow").orElse(""));
+        assertTrue(robots.body().startsWith("User-agent: *\nDisallow: /login\nDisallow: /register\n"));
+        assertTrue(robots.body().contains("Sitemap: " + site + "/sitemap.xml\n"));
+
+        HttpResponse<String> sitemap = get("GET", "/sitemap.xml");
+
+        assertEquals(200, sitemap.statusCode());
+        assertEquals("application/xml; charset=utf-8", sitemap.headers().firstValue("Content-Type").orElse(""));
+        Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new ByteArrayInputStream(sitemap.body().getBytes(StandardCharsets.UTF_8)));
+        assertEquals("urlset", document.getDocumentElement().getTagName());
+        // The home page, then the articles as the home page lists them, and none that is not published.
+        assertEquals(List.of(site + "/", site + "/article/" + approvedLater, site + "/article/" + newer,
+                site + "/article/" + older), texts(document.getElementsByTagName("loc")));
+        // The day of the last edit when that is later than publishing, and otherwise the day of publishing.
+        assertEquals(List.of(Html.date(MONDAY.plusSeconds(86_400)), Html.date(MONDAY.plusSeconds(3_600)),
+                Html.date(MONDAY)), texts(document.getElementsByTagName("lastmod")));
+        // The head of each carries the same headers and none of the text.
+        assertEquals("", get("HEAD", "/robots.txt").body());
+        assertEquals("", get("HEAD", "/sitemap.xml").body());
+        // The site is named as it was asked for, as the feed names it.
+        String asked = askedWithHost("blog.example:8080", "/robots.txt");
+        assertTrue(asked.contains("\r\n\r\nUser-agent: *\n"));
+        assertTrue(asked.contains("Sitemap: http://blog.example:8080/sitemap.xml\n"));
+    }
+
+    /** The text of every element of the list, in its order. */
+    private static List<String> texts(NodeList elements) {
+        List<String> texts = new ArrayList<>();
+        for (int i = 0; i < elements.getLength(); i++) {
+            texts.add(((Node) elements.item(i)).getTextContent());
+        }
+        return texts;
     }
 
     private HttpResponse<String> get(String method, String path) throws IOException, InterruptedException {

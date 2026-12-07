@@ -50,52 +50,52 @@ public final class SitePages {
         this.reviewEvents = reviewEvents;
     }
 
-    public String home(Visitor visitor, int page) {
-        return listing(visitor, taxonomy.categories(),
-                new Listing("", headingForHome(), "", pageQuery(page, null, "", ""), "/?page=", "还没有文章",
+    /** siteUrl, in every page method, is where the site is as the request names it, without a slash at the end. */
+    public String home(String siteUrl, Visitor visitor, int page) {
+        return listing(siteUrl, visitor, taxonomy.categories(),
+                new Listing("", headingForHome(), "", pageQuery(page, null, "", ""), "/", "还没有文章",
                         "发布后的文章会出现在这里。", null));
     }
 
     /** The category is given by the alias its links carry, or else by its name; see {@link #byAliasOrName}. */
-    public String category(Visitor visitor, String alias, int page) {
+    public String category(String siteUrl, Visitor visitor, String alias, int page) {
         List<Category> categories = taxonomy.categories();
         Category category = byAliasOrName(categories, alias, Category::alias, Category::name)
                 .orElseThrow(() -> HttpException.notFound("没有找到这个分类", "它可能已经改名，或者地址写错了。"));
         String lead = category.description() == null ? "" : category.description().strip();
-        return listing(visitor, categories, new Listing("分类", category.name(), lead,
-                pageQuery(page, category.id(), "", ""), "/category/" + Html.segment(Templates.slug(category)) + "?page=",
+        return listing(siteUrl, visitor, categories, new Listing("分类", category.name(), lead,
+                pageQuery(page, category.id(), "", ""), "/category/" + Html.segment(Templates.slug(category)),
                 "这个分类下还没有文章", "发布到这里的文章会出现在这里。", category));
     }
 
-    public String tag(Visitor visitor, String name, int page) {
+    public String tag(String siteUrl, Visitor visitor, String name, int page) {
         List<Tag> tags = taxonomy.tags();
         Tag tag = byAliasOrName(tags, name, Tag::alias, Tag::name)
                 .orElseThrow(() -> HttpException.notFound("没有找到这个标签", "它可能已经改名，或者地址写错了。"));
         String lead = tag.description() == null ? "" : tag.description().strip();
-        return listing(visitor, taxonomy.categories(), new Listing("标签", tag.name(), lead,
-                pageQuery(page, null, tag.name(), ""), "/tag/" + Html.segment(Templates.slug(tag)) + "?page=",
+        return listing(siteUrl, visitor, taxonomy.categories(), new Listing("标签", tag.name(), lead,
+                pageQuery(page, null, tag.name(), ""), "/tag/" + Html.segment(Templates.slug(tag)),
                 "这个标签下还没有文章", "发布到这里的文章会出现在这里。", null));
     }
 
-    public String search(Visitor visitor, String keyword, int page) {
+    public String search(String siteUrl, Visitor visitor, String keyword, int page) {
         String term = keyword.strip().replaceAll("\\s+", " ");
         if (term.length() > KEYWORD_LIMIT) {
             // The cut must not divide the two halves of one character, such as an emoji.
             int end = Character.isHighSurrogate(term.charAt(KEYWORD_LIMIT - 1)) ? KEYWORD_LIMIT - 1 : KEYWORD_LIMIT;
             term = term.substring(0, end).stripTrailing();
         }
-        // The prefix ends up inside an href attribute, where the ampersand is written as &amp;.
-        return listing(visitor, taxonomy.categories(), new Listing(SEARCH, term, "", pageQuery(page, null, "", term),
-                "/search?q=" + Html.query(term) + "&amp;page=",
+        return listing(siteUrl, visitor, taxonomy.categories(),
+                new Listing(SEARCH, term, "", pageQuery(page, null, "", term), "/search?q=" + Html.query(term),
                 "没有找到相关文章", "换个关键词，或者从分类和标签里找找。", null));
     }
 
-    public String article(Visitor visitor, long id) {
-        return article(visitor, id, "", "");
+    public String article(String siteUrl, Visitor visitor, long id) {
+        return article(siteUrl, visitor, id, "", "");
     }
 
     /** The article with what was said about it and what comes around it; see {@link Templates#article}. */
-    String article(Visitor visitor, long id, String draft, String problem) {
+    String article(String siteUrl, Visitor visitor, long id, String draft, String problem) {
         Article article = articles.findPublished(id);
         List<Category> categories = taxonomy.categories();
         // The comments and the likes are read after the article is known to be published.
@@ -107,7 +107,7 @@ public final class SitePages {
                         articles.findNeighbour(id, true).orElse(null)),
                 discussion, count, liked, visitor, draft, problem);
         return templates.document(new Templates.Frame(config.title(), article.title() + " · " + config.title(),
-                Html.excerpt(article.content(), 160), "", categories, null, visitor), body);
+                Html.excerpt(article.content(), 160), "", categories, null, visitor, siteUrl + "/article/" + id), body);
     }
 
     /** The newest articles as a feed; see {@link Feed}. siteUrl is where the site is, without a slash at the end. */
@@ -116,21 +116,56 @@ public final class SitePages {
         return Feed.xml(siteUrl, config.title(), config.description(), latest, publishedOf(latest));
     }
 
+    /** What a crawler may list and where the sitemap is; see {@link Sitemap}. */
+    public String robots(String siteUrl) {
+        return """
+                User-agent: *
+                Disallow: /login
+                Disallow: /register
+
+                Sitemap: %s/sitemap.xml
+                """.formatted(siteUrl);
+    }
+
+    /** The home page and every published article, for a search engine; see {@link Sitemap}. */
+    public String sitemap(String siteUrl) {
+        Sitemap sitemap = new Sitemap(siteUrl);
+        sitemap.add("/", null);
+        for (int page = 1; page <= Sitemap.PAGES; page++) {
+            PageResult<Article> result = articles.findPage(newest(page, 100), null);
+            // A page at a time, so that no list of identifiers grows with the blog.
+            Map<Long, Instant> published = publishedOf(result.items());
+            for (Article article : result.items()) {
+                sitemap.add("/article/" + article.id(), lastChange(article, published.get(article.id())));
+            }
+            if (page >= result.totalPages()) {
+                break;
+            }
+        }
+        return sitemap.xml();
+    }
+
+    /** When an article last changed for a reader: the day of its last edit, or the day it was published before that. */
+    private static Instant lastChange(Article article, Instant publishedAt) {
+        Instant changed = article.updatedAt();
+        return changed != null && (publishedAt == null || changed.isAfter(publishedAt)) ? changed : publishedAt;
+    }
+
     /** The error page reads nothing but the account of whoever asks, so it can be built while the database is down. */
     public String error(Visitor visitor, int status, String title, String text) {
         return templates.document(new Templates.Frame(config.title(), title + " · " + config.title(), "", "",
-                List.of(), null, visitor), templates.error(status, title, text));
+                List.of(), null, visitor, ""), templates.error(status, title, text));
     }
 
     public String signIn(String secret, String back, String problem) {
         return templates.document(new Templates.Frame(config.title(), "登录 · " + config.title(),
-                "登录后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE),
+                "登录后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE, ""),
                 templates.signIn(secret, back, problem));
     }
 
     public String signUp(String secret, String username, String problem) {
         return templates.document(new Templates.Frame(config.title(), "注册 · " + config.title(),
-                "注册后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE),
+                "注册后可以评论，也可以喜欢文章。", "", List.of(), null, Visitor.NONE, ""),
                 templates.signUp(secret, username, problem));
     }
 
@@ -142,7 +177,7 @@ public final class SitePages {
      * A list of published articles, the latest published first. Every list is read as by someone without a role,
      * so the service keeps every other status out whatever the query asks for.
      */
-    private String listing(Visitor visitor, List<Category> categories, Listing listing) {
+    private String listing(String siteUrl, Visitor visitor, List<Category> categories, Listing listing) {
         PageResult<Article> result = articles.findPage(listing.query(), null);
         Map<Long, Instant> published = publishedOf(result.items());
         boolean search = listing.eyebrow().equals(SEARCH);
@@ -152,7 +187,8 @@ public final class SitePages {
         String count = (search ? "找到 " : "共 ") + result.total() + " 篇文章";
         Templates.Frame frame = new Templates.Frame(config.title(), title,
                 listing.lead().isEmpty() ? config.description() : listing.lead(),
-                search ? listing.query().keyword() : "", categories, activeHref, visitor);
+                search ? listing.query().keyword() : "", categories, activeHref, visitor,
+                siteUrl + listing.canonical(result.page()));
         return templates.document(frame, templates.feed(
                 templates.pageHeading(listing.eyebrow(), listing.heading(), listing.lead(), count),
                 listOrEmpty(result, listing, published),
@@ -238,11 +274,24 @@ public final class SitePages {
         return numbers;
     }
 
-    /** One list page: what is listed, how it is narrowed, and where its further pages are. */
-    private record Listing(String eyebrow, String heading, String lead, ArticleQuery query, String pagePrefix,
+    /**
+     * One list page: what is listed, how it is narrowed, and where it lives. path is its own address on this site,
+     * with the words of a search in it; a further page adds its number to it.
+     */
+    private record Listing(String eyebrow, String heading, String lead, ArticleQuery query, String path,
                            String emptyTitle, String emptyText, Category category) {
         boolean home() {
             return eyebrow.isEmpty();
+        }
+
+        /** The address of a further page, as it goes into an href attribute, where the ampersand is written &amp;. */
+        String pagePrefix() {
+            return path + (path.contains("?") ? "&amp;page=" : "?page=");
+        }
+
+        /** The page's own address for a search engine, which needs no number on the first page. */
+        String canonical(int page) {
+            return page > 1 ? path + (path.contains("?") ? "&page=" : "?page=") + page : path;
         }
     }
 }

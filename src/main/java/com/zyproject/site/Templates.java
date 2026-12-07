@@ -43,8 +43,12 @@ final class Templates {
             stroke-linecap="round" stroke-linejoin="round"/></svg>""";
 
     /** What every page shares, what tells the pages apart, and who is asking for it. */
+    /**
+     * canonical is the page's own whole address, which tells a search engine which spelling of it to list. A page
+     * without one is a page for a visitor only, such as a way in or an error, and is kept out of the listings.
+     */
     record Frame(String siteTitle, String title, String description, String searchValue, List<Category> categories,
-                 String activeHref, Visitor visitor) {
+                 String activeHref, Visitor visitor, String canonical) {
     }
 
     /** The text a category is reached by in a link: its alias, or its name when the alias is empty. */
@@ -78,6 +82,8 @@ final class Templates {
         }
         String description = frame.description().isEmpty() ? ""
                 : "<meta name=\"description\" content=\"" + Html.esc(Html.excerpt(frame.description(), 160)) + "\">";
+        String listed = frame.canonical().isEmpty() ? "<meta name=\"robots\" content=\"noindex\">"
+                : "<link rel=\"canonical\" href=\"" + Html.esc(frame.canonical()) + "\">";
         return """
                 <!DOCTYPE html>
                 <html lang="zh-CN">
@@ -85,6 +91,7 @@ final class Templates {
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>%s</title>
+                %s
                 %s
                 <meta name="color-scheme" content="light dark">
                 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -115,7 +122,7 @@ final class Templates {
                 </footer>
                 </body>
                 </html>
-                """.formatted(Html.esc(frame.title()), description, Html.esc(frame.siteTitle()), BRAND_MARK,
+                """.formatted(Html.esc(frame.title()), description, listed, Html.esc(frame.siteTitle()), BRAND_MARK,
                 Html.esc(frame.siteTitle()), current("/", frame.activeHref()), nav, Html.esc(frame.searchValue()),
                 SEARCH_ICON, account(frame.visitor()), body, Year.now().getValue(), Html.esc(frame.siteTitle()));
     }

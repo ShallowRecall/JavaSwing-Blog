@@ -8,12 +8,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /** The feed, in RSS 2.0, by which a reader follows the site without opening it. */
 final class Feed {
     static final String TYPE = "application/rss+xml; charset=utf-8";
-    private static final Pattern UNPRINTABLE = Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'",
             Locale.ENGLISH).withZone(ZoneOffset.UTC);
 
@@ -36,7 +34,7 @@ final class Feed {
                 <description>%s</description>
                 <language>zh-cn</language>
                 <atom:link href="%s/feed.xml" rel="self" type="application/rss+xml"/>
-                """.formatted(xml(title), xml(siteUrl), xml(description), xml(siteUrl)));
+                """.formatted(Html.xml(title), Html.xml(siteUrl), Html.xml(description), Html.xml(siteUrl)));
         for (Article article : latest) {
             String link = siteUrl + "/article/" + article.id();
             Instant date = published.getOrDefault(article.id(), article.createdAt());
@@ -49,15 +47,10 @@ final class Feed {
                     <description>%s</description>
                     <content:encoded>%s</content:encoded>
                     </item>
-                    """.formatted(xml(article.title()), xml(link), xml(link),
-                    date == null ? "" : DATE.format(date), xml(Html.excerpt(article.content(), 280)),
-                    xml(Html.body(article.content()))));
+                    """.formatted(Html.xml(article.title()), Html.xml(link), Html.xml(link),
+                    date == null ? "" : DATE.format(date), Html.xml(Html.excerpt(article.content(), 280)),
+                    Html.xml(Html.body(article.content()))));
         }
         return out.append("</channel>\n</rss>\n").toString();
-    }
-
-    /** Text for an element: escaped, and without the control characters XML has no way to write. */
-    private static String xml(String text) {
-        return Html.esc(UNPRINTABLE.matcher(text).replaceAll("")).strip();
     }
 }

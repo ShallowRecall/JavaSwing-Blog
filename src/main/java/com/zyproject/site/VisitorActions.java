@@ -51,9 +51,11 @@ public final class VisitorActions {
         this.throttle = throttle;
     }
 
-    /** Answers the form that was sent to the path. The address is the visitor's and secure says whether it came
-     *  encrypted, which decides what may go in a cookie. */
-    Reply handle(String path, Form form, Visitor visitor, String address, boolean secure) {
+    /**
+     * Answers the form that was sent to the path. siteUrl is where the site is, without a slash at the end; the
+     * address is the visitor's, and secure says whether it came encrypted, which decides what may go in a cookie.
+     */
+    Reply handle(String path, Form form, Visitor visitor, String siteUrl, String address, boolean secure) {
         if (path.equals("/login")) {
             return signIn(form, visitor, address, secure);
         }
@@ -76,7 +78,7 @@ public final class VisitorActions {
         }
         // Read first, so that nothing is written under an article a visitor cannot see.
         articles.findPublished(id);
-        return action.group(2).equals("comments") ? comment(id, form, visitor) : like(id, visitor);
+        return action.group(2).equals("comments") ? comment(siteUrl, id, form, visitor) : like(id, visitor);
     }
 
     private Reply signIn(Form form, Visitor visitor, String address, boolean secure) {
@@ -125,16 +127,16 @@ public final class VisitorActions {
         }
     }
 
-    private Reply comment(long id, Form form, Visitor visitor) {
+    private Reply comment(String siteUrl, long id, Form form, Visitor visitor) {
         String content = form.value("content").strip();
         String problem = content.isEmpty() ? "评论不能是空的。"
                 : content.length() > COMMENT_LIMIT ? "评论最多 " + COMMENT_LIMIT + " 个字，现在是 " + content.length()
                 + " 个。" : "";
         if (!problem.isEmpty()) {
-            return Reply.page(400, pages.article(visitor, id, form.value("content"), problem));
+            return Reply.page(400, pages.article(siteUrl, visitor, id, form.value("content"), problem));
         }
         if (!throttle.allow("comment by reader " + visitor.user().id(), 1, COMMENT_SPACING)) {
-            return Reply.page(429, pages.article(visitor, id, content, "发表得太快了，请稍等一下再试。"));
+            return Reply.page(429, pages.article(siteUrl, visitor, id, content, "发表得太快了，请稍等一下再试。"));
         }
         comments.add(visitor.user(), id, content);
         return Reply.afterForm("/article/" + id + "#comments", null);
