@@ -3,6 +3,7 @@ package com.zyproject.site;
 import com.zyproject.domain.Role;
 import com.zyproject.domain.User;
 import com.zyproject.mail.MailException;
+import com.zyproject.repository.DataAccessException;
 import com.zyproject.security.Secrets;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.CommentService;
@@ -13,11 +14,18 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.net.http.HttpResponse;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogManager;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -221,17 +229,21 @@ class SignUpModesTest {
         users.rows.put("done", new User(98, "done", "hash", Set.of(Role.READER), true, "done@example.org", MONDAY));
         users.rows.put("waiting", new User(99, "waiting", "hash", Set.of(Role.READER), true,
                 "waiting@example.org", null));
+        // One that waits and cannot sign in anyway.
+        users.rows.put("disabled", new User(97, "disabled", "hash", Set.of(Role.READER), false,
+                "disabled@example.org", null));
 
         HttpResponse<String> confirmedAccount = askAgain("done@example.org");
         HttpResponse<String> noAccount = askAgain("nobody@example.org");
         HttpResponse<String> waiting = askAgain("waiting@example.org");
+        HttpResponse<String> disabled = askAgain("disabled@example.org");
 
-        for (HttpResponse<String> reply : List.of(confirmedAccount, noAccount, waiting)) {
+        for (HttpResponse<String> reply : List.of(confirmedAccount, noAccount, waiting, disabled)) {
             assertEquals(303, reply.statusCode());
             assertEquals("/verify", reply.headers().firstValue("Location").orElse(""));
             assertSignedOut(reply);
         }
-        // Only an account that waits for its letter gets one.
+        // Only an account that waits for its letter and can sign in once it has it gets one.
         assertEquals(List.of("waiting@example.org"), letters.sent.stream().map(letter -> letter.to()).toList());
     }
 
@@ -397,6 +409,9 @@ class SignUpModesTest {
         HttpResponse<String> page = browser.get("/verify?token=" + second);
 
         assertTrue(page.body().contains("这个浏览器现在登录的账号，会被换成这次确认的账号"), page.body());
+        // A session carries the secret of its forms itself, so the page leaves no cookie in its place.
+        assertFalse(page.headers().allValues("Set-Cookie").stream().anyMatch(cookie -> cookie.startsWith("blog_form=")),
+                String.valueOf(page.headers().allValues("Set-Cookie")));
         HttpResponse<String> switched = confirm(second);
 
         assertEquals(303, switched.statusCode());
@@ -421,6 +436,31 @@ class SignUpModesTest {
 
         assertEquals(400, refused.statusCode());
         assertSignedOut(refused);
+    }
+
+    @Test
+    void theSessionAConfirmationStartsIsMarkedSecureOnlyBehindAProxyTheSiteTrusts() throws Exception {
+        start(SignUpMode.VERIFIED);
+        // What a browser says of the line it came over is worth nothing where no proxy stands in front.
+        browser.overHttps = true;
+        signUp("plain", "plain@example.org");
+
+        HttpResponse<String> plain = confirm(tokenOf(letters.sent.get(0)));
+
+        assertEquals(303, plain.statusCode());
+        assertFalse(plain.headers().firstValue("Set-Cookie").orElse("").contains("Secure"),
+                plain.headers().firstValue("Set-Cookie").orElse(""));
+
+        restart(SignUpMode.VERIFIED, true);
+        Browser proxied = new Browser().visits(server);
+        proxied.overHttps = true;
+        signUp(proxied, "proxied", "proxied@example.org");
+
+        HttpResponse<String> protectedLine = confirm(proxied, tokenOf(letters.sent.get(1)));
+
+        assertEquals(303, protectedLine.statusCode());
+        assertTrue(protectedLine.headers().firstValue("Set-Cookie").orElse("").endsWith("; Secure"),
+                protectedLine.headers().firstValue("Set-Cookie").orElse(""));
     }
 
     @Test
@@ -489,7 +529,12 @@ class SignUpModesTest {
 
     /** Starts the site in the mode in place of the one that ran, as a restart with another setting does. */
     private void restart(SignUpMode mode) throws IOException {
-        restart(new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", false, List.of(), mode,
+        restart(mode, false);
+    }
+
+    private void restart(SignUpMode mode, boolean behindAProxy) throws IOException {
+        restart(new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", behindAProxy,
+                behindAProxy ? List.of(AddressRange.parse("127.0.0.1")) : List.of(), mode,
                 mode == SignUpMode.VERIFIED ? WHERE : ""));
     }
 
@@ -511,6 +556,72 @@ class SignUpModesTest {
         assertEquals("确认你在「第一行 第二行」的邮箱", letter.subject());
         // The words of the letter keep the title as they were written; only a header has to stay on one line.
         assertTrue(letter.text().contains("有人用这个邮箱在「第一行\r\n第二行」注册了账号 reader。"), letter.text());
+    }
+
+    @Test
+    void aSignedInVisitorWhoAsksForALetterIsSentHomeWithoutOne() throws Exception {
+        start(SignUpMode.VERIFIED);
+        signUp("first", "first@example.org");
+        confirm(tokenOf(letters.sent.get(0)));
+        Browser stranger = new Browser();
+        stranger.visits(server);
+        signUp(stranger, "waiting", ADDRESS);
+        // The page about the letter sends a signed-in browser home, so the form is sent with the secret of a
+        // page it can open.
+        String secret = Browser.secretOf(browser.body("/"));
+
+        HttpResponse<String> asked = browser.post("/verify", "csrf", secret, "email", ADDRESS);
+
+        assertEquals(303, asked.statusCode());
+        assertEquals("/", asked.headers().firstValue("Location").orElse(""));
+        assertEquals(2, letters.sent.size());
+        assertEquals(302, browser.get("/verify").statusCode());
+    }
+
+    @Test
+    void aRequestThatFailsIsLoggedByItsPathSoThatALinkIsWrittenToNoLog() throws Exception {
+        start(SignUpMode.VERIFIED);
+        signUp("reader", ADDRESS);
+        String token = tokenOf(letters.sent.get(0));
+        // Written by the thread that answers the request and read by this one.
+        List<String> written = new CopyOnWriteArrayList<>();
+        Handler collector = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                written.add(record.getMessage());
+                written.add(String.valueOf(record.getParameters()));
+                written.add(String.valueOf(record.getThrown()));
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Logger logger = LogManager.getLogManager().getLogger("com.zyproject.site");
+        Level before = logger.getLevel();
+        logger.addHandler(collector);
+        logger.setUseParentHandlers(false);
+        links.failure = new DataAccessException("Database operation failed: find confirmation token",
+                new SQLException("secret details"));
+        try {
+            HttpResponse<String> page = browser.get("/verify?token=" + token);
+
+            assertEquals(500, page.statusCode());
+        } finally {
+            logger.removeHandler(collector);
+            logger.setUseParentHandlers(true);
+            links.failure = null;
+        }
+
+        assertEquals(1, written.stream().filter(line -> line.contains("could not be answered")).count(),
+                String.valueOf(written.size()) + " lines were written");
+        for (String line : written) {
+            assertFalse(line.contains(token), "a log repeats the link that confirms an address");
+        }
     }
 
     private HttpResponse<String> signUp(String username, String email) throws Exception {
@@ -537,8 +648,12 @@ class SignUpModesTest {
 
     /** Presses the button of the page the link opens, which carries the secret that browser's forms need. */
     private HttpResponse<String> confirm(String token) throws Exception {
-        assertEquals(200, browser.get("/verify?token=" + token).statusCode());
-        return browser.post("/verify", "csrf", Browser.secretOf(browser.body("/verify?token=" + token)), "token", token);
+        return confirm(browser, token);
+    }
+
+    private HttpResponse<String> confirm(Browser who, String token) throws Exception {
+        assertEquals(200, who.get("/verify?token=" + token).statusCode());
+        return who.post("/verify", "csrf", Browser.secretOf(who.body("/verify?token=" + token)), "token", token);
     }
 
     private static String tokenOf(SiteFakes.Letters.Letter letter) {

@@ -339,6 +339,8 @@ final class SiteFakes {
 
         private final Users users;
         final Map<String, Pending> rows = new HashMap<>();
+        /** What looking a link up ends with instead, as when the database cannot be reached. */
+        volatile RuntimeException failure;
 
         Verifications(Users users) {
             this.users = users;
@@ -352,6 +354,9 @@ final class SiteFakes {
 
         @Override
         public synchronized Optional<Long> owner(String tokenHash, Instant now) {
+            if (failure != null) {
+                throw failure;
+            }
             Pending pending = rows.get(tokenHash);
             return pending == null || !now.isBefore(pending.until()) ? Optional.empty()
                     : Optional.of(pending.userId());

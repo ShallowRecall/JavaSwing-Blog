@@ -57,6 +57,14 @@ class AddressRulesTest {
     }
 
     @Test
+    void aDisabledAccountIsSentNoLetter() {
+        accounts.register("reader", PASSWORD.toCharArray(), "reader@example.org");
+        users.setEnabled("reader", false);
+
+        assertTrue(accounts.waitingForConfirmation("reader@example.org").isEmpty());
+    }
+
+    @Test
     void signUpThatAsksForAnAddressMakesNoAccountWithoutOne() {
         for (String nothing : new String[]{null, "", "   "}) {
             BusinessRuleException problem = assertThrows(BusinessRuleException.class,
@@ -126,6 +134,48 @@ class AddressRulesTest {
         assertTrue(users.rows.isEmpty());
     }
 
+    @Test
+    void thePasswordIsHashedBeforeAnyNameOrAddressIsLookedUp() {
+        // Hashing takes a tenth of a second or more at this cost, and a lookup far less. So the first lookup
+        // coming at least half a hash after the sign-up began says that the hash came first, and a name or an
+        // address that is taken takes as long as one that is free.
+        PasswordHasher hasher = new PasswordHasher(11);
+        AuthService accounts = new AuthService(users, hasher);
+        accounts.register("warm-up", PASSWORD.toCharArray(), "warm-up@example.org");
+        long shortestHash = Long.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            long began = System.nanoTime();
+            hasher.hash(PASSWORD.toCharArray());
+            shortestHash = Math.min(shortestHash, System.nanoTime() - began);
+        }
+
+        assertLookupCameAfterTheHash(() -> accounts.register("reader", PASSWORD.toCharArray(), "reader@example.org"),
+                shortestHash);
+        // The name is taken.
+        assertLookupCameAfterTheHash(() -> assertThrows(BusinessRuleException.class,
+                () -> accounts.register("reader", PASSWORD.toCharArray(), "other@example.org")), shortestHash);
+        // The address is taken.
+        assertLookupCameAfterTheHash(() -> assertThrows(AddressTakenException.class,
+                () -> accounts.register("another", PASSWORD.toCharArray(), "reader@example.org")), shortestHash);
+        // The same where no address is asked for.
+        assertLookupCameAfterTheHash(() -> accounts.register("plain", PASSWORD.toCharArray()), shortestHash);
+        assertLookupCameAfterTheHash(() -> assertThrows(BusinessRuleException.class,
+                () -> accounts.register("plain", PASSWORD.toCharArray())), shortestHash);
+        assertEquals(Set.of("warm-up", "reader", "plain"), users.rows.keySet());
+    }
+
+    /** Runs the sign-up and says whether the first lookup of a name or an address began after the hash was made. */
+    private void assertLookupCameAfterTheHash(Runnable signUp, long shortestHash) {
+        users.firstLookupAt = 0;
+        long began = System.nanoTime();
+
+        signUp.run();
+
+        long lookedUpAfter = users.firstLookupAt - began;
+        assertTrue(lookedUpAfter >= shortestHash / 2, "the first lookup came " + lookedUpAfter / 1_000_000
+                + " ms after the sign-up began, and hashing alone takes " + shortestHash / 1_000_000 + " ms");
+    }
+
     private static void assertNullAddress(User reader) {
         assertFalse(reader.awaitingConfirmation());
         assertTrue(reader.email() == null && reader.emailVerifiedAt() == null);
@@ -134,6 +184,20 @@ class AddressRulesTest {
     /** Accounts in memory, which refuse a second name or address the way the table's keys do, when told to. */
     private static final class Accounts implements UserRepository {
         final Map<String, User> rows = new LinkedHashMap<>();
+        /** When the first lookup began, as System.nanoTime counts; a test of the sign-up measures it. */
+        long firstLookupAt;
+
+        private void lookedUp() {
+            if (firstLookupAt == 0) {
+                firstLookupAt = System.nanoTime();
+            }
+        }
+
+        void setEnabled(String username, boolean enabled) {
+            User user = rows.get(username);
+            rows.put(username, new User(user.id(), user.username(), user.passwordHash(), user.roles(), enabled,
+                    user.email(), user.emailVerifiedAt()));
+        }
 
         void confirm(long id) {
             rows.values().stream().filter(user -> user.id() == id).findFirst().ifPresent(user -> rows.put(
@@ -143,6 +207,7 @@ class AddressRulesTest {
 
         @Override
         public Optional<User> findByUsername(String username) {
+            lookedUp();
             return rows.values().stream().filter(user -> user.username().equalsIgnoreCase(username)).findFirst();
         }
 
@@ -153,6 +218,7 @@ class AddressRulesTest {
 
         @Override
         public Optional<User> findByEmail(String email) {
+            lookedUp();
             return rows.values().stream().filter(user -> user.email() != null && user.email().equalsIgnoreCase(email))
                     .findFirst();
         }
@@ -165,6 +231,7 @@ class AddressRulesTest {
         /** "race" and "race-name" pass every lookup, as a second sign-up sent at the same moment would. */
         @Override
         public User create(String username, String passwordHash, Role role, String email) {
+            lookedUp();
             if (username.equals("race")) {
                 throw refused("reader@example.org", "uq_users_email");
             }
