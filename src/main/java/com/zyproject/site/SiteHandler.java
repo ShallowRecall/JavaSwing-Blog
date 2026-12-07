@@ -12,6 +12,7 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -207,14 +208,33 @@ public final class SiteHandler implements HttpHandler {
         return peer;
     }
 
-    /** Whether the request came encrypted: straight in, or through a trusted proxy that says it did. */
+    /**
+     * Whether the request came encrypted: straight in, or over HTTPS on its way to at least one trusted proxy.
+     * A proxy writes the scheme of the connection it received into X-Forwarded-Proto, alone or next to the ones
+     * before it, so the place a value has says nothing about who wrote it: an https anywhere is believed, and an
+     * http only when it is everywhere. The most a visitor gains by forging an https is a cookie of their own
+     * marked Secure; a forged http takes the mark from nobody on HTTPS, because their proxy's own https stays.
+     */
     private boolean secure(HttpExchange exchange) {
         String scheme = exchange.getRequestURI().getScheme();
         if (scheme != null && scheme.equalsIgnoreCase("https")) {
             return true;
         }
-        String forwarded = config.trustProxy() ? exchange.getRequestHeaders().getFirst("X-Forwarded-Proto") : null;
-        return forwarded != null && forwarded.substring(forwarded.lastIndexOf(',') + 1).strip().equalsIgnoreCase("https");
+        if (!config.trustProxy()) {
+            return false;
+        }
+        List<String> forwarded = exchange.getRequestHeaders().get("X-Forwarded-Proto");
+        if (forwarded == null) {
+            return false;
+        }
+        for (String line : forwarded) {
+            for (String hop : line.split(",")) {
+                if (hop.strip().equalsIgnoreCase("https")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** GET and HEAD carry no body, so one that is promised is not from a browser opening a page. */

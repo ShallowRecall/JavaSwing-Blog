@@ -517,6 +517,40 @@ class VisitorTest {
         assertEquals(303, browser.signUp("junk2", SECRET, SECRET).statusCode());
     }
 
+    @Test
+    void theSchemeIsReadFromEveryHopSoThatAForgedOneGainsNothing() throws Exception {
+        browser.overHttps = true;
+        browser.forwardedProto = "https, https";
+
+        assertFalse(formCookie().contains("Secure"));
+        server.close();
+        visit(start(true, Duration.ofSeconds(5)));
+        browser.overHttps = false;
+        browser.forwardedProto = null;
+
+        // Nothing says https: no header at all, then nothing but http.
+        assertFalse(formCookie().contains("Secure"));
+        browser.forwardedProto = "http, http";
+
+        assertFalse(formCookie().contains("Secure"));
+        // The CDN saw HTTPS and the line behind it was plain: the visitor's own connection was encrypted.
+        browser.forwardedProto = "https, http";
+        assertTrue(formCookie().endsWith("; Secure"));
+        // The visitor's forged http, on a line of its own before the proxy's https, takes the mark from nobody.
+        browser.overHttps = true;
+        browser.forwardedProto = "http";
+
+        assertTrue(formCookie().endsWith("; Secure"));
+    }
+
+    /** The cookie of the form for signing in and up, as the page that carries the form sets it. */
+    private String formCookie() throws Exception {
+        HttpResponse<String> page = browser.get("/register");
+
+        assertEquals(200, page.statusCode());
+        return page.headers().firstValue("Set-Cookie").orElse("");
+    }
+
     /** Whether the server ended the connection, by closing it or by resetting it. */
     private static boolean closed(Socket socket) throws IOException {
         try (InputStream in = socket.getInputStream()) {

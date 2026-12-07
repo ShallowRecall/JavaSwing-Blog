@@ -25,6 +25,8 @@ final class Browser {
     /** What a reverse proxy would add; nothing unless a test puts a proxy in front. */
     boolean overHttps;
     String forwardedFor;
+    /** The whole X-Forwarded-Proto a chain of proxies would leave, for a test that writes it itself. */
+    String forwardedProto;
 
     /** Points the browser at the site a test has started. */
     Browser visits(SiteServer server) {
@@ -108,11 +110,14 @@ final class Browser {
         if (withCookies && !held.isEmpty()) {
             builder.header("Cookie", held);
         }
-        if (overHttps) {
-            builder.header("X-Forwarded-Proto", "https");
-        }
         if (forwardedFor != null) {
             builder.header("X-Forwarded-For", forwardedFor);
+        }
+        if (forwardedProto != null) {
+            builder.header("X-Forwarded-Proto", forwardedProto);
+        }
+        if (overHttps) {
+            builder.header("X-Forwarded-Proto", "https");
         }
         return builder;
     }
