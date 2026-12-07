@@ -5,6 +5,7 @@ import com.zyproject.db.Database;
 import com.zyproject.jdbc.JdbcArticleRepository;
 import com.zyproject.jdbc.JdbcCategoryRepository;
 import com.zyproject.jdbc.JdbcCommentRepository;
+import com.zyproject.jdbc.JdbcImageRepository;
 import com.zyproject.jdbc.JdbcLimitRepository;
 import com.zyproject.jdbc.JdbcLikeRepository;
 import com.zyproject.jdbc.JdbcReviewEventRepository;
@@ -14,6 +15,7 @@ import com.zyproject.jdbc.JdbcUserRepository;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.AuthService;
 import com.zyproject.service.CommentService;
+import com.zyproject.service.ImageService;
 import com.zyproject.service.LikeService;
 import com.zyproject.service.TaxonomyService;
 import com.zyproject.security.PasswordHasher;
@@ -55,6 +57,7 @@ public final class SiteApplication {
         ArticleService articles = new ArticleService(new JdbcArticleRepository(dataSource));
         CommentService comments = new CommentService(new JdbcCommentRepository(dataSource));
         LikeService likes = new LikeService(new JdbcLikeRepository(dataSource));
+        ImageService images = new ImageService(new JdbcImageRepository(dataSource));
         SitePages pages = new SitePages(siteConfig, articles, comments, likes,
                 new TaxonomyService(new JdbcCategoryRepository(dataSource), new JdbcTagRepository(dataSource)),
                 new JdbcReviewEventRepository(dataSource));
@@ -66,7 +69,7 @@ public final class SiteApplication {
         SiteServer server;
         try {
             server = SiteServer.start(siteConfig, workers,
-                    new SiteHandler(siteConfig, pages, Assets.load(), actions, sessions));
+                    new SiteHandler(siteConfig, pages, Assets.load(), actions, sessions, images));
         } catch (BindException failure) {
             database.close();
             System.err.println("无法启动网站：端口 " + siteConfig.port() + " 已经被占用。换一个端口再试，"

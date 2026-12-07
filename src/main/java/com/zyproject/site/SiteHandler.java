@@ -3,6 +3,8 @@ package com.zyproject.site;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
+import com.zyproject.domain.Image;
+import com.zyproject.service.ImageService;
 import com.zyproject.service.NotFoundException;
 
 import java.io.IOException;
@@ -18,9 +20,10 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Answers each request with a page, one of the site's two static files, the reply to a form, or an error page.
- * A failure is logged and shown as a plain error page; what it reported never reaches the visitor. A request that
- * promises a body nobody reads is dropped, because waiting for it would keep a worker busy.
+ * Answers each request with a page, one of the site's two static files, a picture an article shows, the reply to
+ * a form, or an error page. A failure is logged and shown as a plain error page; what it reported never reaches
+ * the visitor. A request that promises a body nobody reads is dropped, because waiting for it would keep a
+ * worker busy.
  */
 public final class SiteHandler implements HttpHandler {
     private static final System.Logger LOG = System.getLogger("com.zyproject.site");
@@ -37,14 +40,27 @@ public final class SiteHandler implements HttpHandler {
     private final Assets assets;
     private final VisitorActions actions;
     private final Sessions sessions;
+    /** The pictures kept with the blog; null for a site that keeps none, which then has no picture to show. */
+    private final ImageService images;
 
     public SiteHandler(SiteConfig config, SitePages pages, Assets assets, VisitorActions actions,
                        Sessions sessions) {
+        this(config, pages, assets, actions, sessions, null);
+    }
+
+    public SiteHandler(SiteConfig config, SitePages pages, Assets assets, VisitorActions actions,
+                       Sessions sessions, ImageService images) {
         this.config = config;
         this.pages = pages;
         this.assets = assets;
         this.actions = actions;
         this.sessions = sessions;
+        this.images = images;
+    }
+
+    /** The same site, which also answers with the pictures that images keeps. */
+    SiteHandler withImages(ImageService images) {
+        return new SiteHandler(config, pages, assets, actions, sessions, images);
     }
 
     @Override
@@ -117,6 +133,9 @@ public final class SiteHandler implements HttpHandler {
         if (path.equals("/sitemap.xml")) {
             return Reply.content(Sitemap.TYPE, pages.sitemap(siteUrl).getBytes(StandardCharsets.UTF_8));
         }
+        if (path.startsWith("/image/")) {
+            return image(path.substring("/image/".length()));
+        }
         int page = page(query);
         if (path.startsWith("/category/")) {
             return Reply.page(200,
@@ -130,6 +149,22 @@ public final class SiteHandler implements HttpHandler {
                     pages.article(siteUrl, visitor, articleId(path.substring("/article/".length()))));
         }
         throw HttpException.noPage();
+    }
+
+    /**
+     * The bytes of a picture an article shows, by the number it was kept under. A picture is never changed under
+     * its number, so a browser is told it may keep the bytes for a year. They are read again for every request
+     * and forgotten after it.
+     */
+    private Reply image(String raw) {
+        if (images == null || raw.length() > 18 || !raw.chars().allMatch(c -> c >= '0' && c <= '9')) {
+            throw HttpException.noPage();
+        }
+        Image picture = images.find(Long.parseLong(raw)).orElse(null);
+        if (picture == null) {
+            throw HttpException.noPage();
+        }
+        return Reply.kept(picture.contentType(), picture.content());
     }
 
     /**

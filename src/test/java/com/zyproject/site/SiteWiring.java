@@ -8,6 +8,7 @@ import com.zyproject.security.PasswordHasher;
 import com.zyproject.service.ArticleService;
 import com.zyproject.service.AuthService;
 import com.zyproject.service.CommentService;
+import com.zyproject.service.ImageService;
 import com.zyproject.service.LikeService;
 import com.zyproject.service.TaxonomyService;
 
@@ -43,5 +44,14 @@ final class SiteWiring {
         VisitorActions actions = new VisitorActions(pages, accounts, articles, comments, likes, signedIn,
                 new Throttle(limits, clock));
         return new SiteHandler(config, pages, Assets.load(), actions, signedIn);
+    }
+
+    /** The same site, which also answers with the pictures that images keeps. */
+    static SiteHandler handler(SiteConfig config, ArticleService articles, CommentService comments,
+                               LikeService likes, TaxonomyService taxonomy, ReviewEventRepository reviewEvents,
+                               UserRepository users, SessionRepository sessions, LimitRepository limits,
+                               ImageService images, Supplier<Instant> clock) {
+        return handler(config, articles, comments, likes, taxonomy, reviewEvents, users, sessions, limits, clock)
+                .withImages(images);
     }
 }

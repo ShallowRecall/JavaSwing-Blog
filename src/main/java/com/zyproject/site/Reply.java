@@ -23,6 +23,14 @@ record Reply(int status, String contentType, byte[] body, String cacheControl, S
         return new Reply(200, contentType, body, "public, max-age=300", null, false, null);
     }
 
+    /**
+     * Something asked for by a number that always holds the same bytes, such as a picture an article shows: a
+     * browser may keep it for a year without asking again. Read by GET or HEAD.
+     */
+    static Reply kept(String contentType, byte[] body) {
+        return new Reply(200, contentType, body, "public, max-age=31536000, immutable", null, true, null);
+    }
+
     /** Something a program reads rather than a browser, such as the feed: always read afresh, and by GET or HEAD. */
     static Reply content(String contentType, byte[] body) {
         return new Reply(200, contentType, body, "no-cache", null, true, null);
