@@ -1,0 +1,50 @@
+[Unit]
+Description=JavaSwing Blog public site
+
+[Service]
+Type=exec
+User=javaswing-blog
+Group=javaswing-blog
+EnvironmentFile=/etc/javaswing-blog/site.env
+# The JDK takes the encoding of what the site prints from the locale, and Java 17 turns each Chinese character
+# into ? under the C locale. The pages are UTF-8 whatever the locale.
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/java -XX:ErrorFile=/var/log/javaswing-blog/hs_err.log -jar /opt/javaswing-blog/javaswing-blog-site.jar
+# Started again five seconds after a failure, as while the database is still coming up. A stop is not a failure.
+Restart=on-failure
+RestartSec=5
+# The site ends with status 143 when it is asked to stop, which is a clean exit. Without this line a stop
+# leaves the service shown as failed, and every restart writes a failure to the journal.
+SuccessExitStatus=143
+
+# The site needs the network, and to write nothing but its own temporary directory.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+# A system call outside the list fails with an error instead of ending the site, as systemd's manual recommends
+# for this list. MemoryDenyWriteExecute stays off: the JIT needs memory that is writable and executable.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# The JVM leaves a report when the site dies of a bug. Its directory is the one other place the site may write:
+# without it the report would land in the temporary directory, which is discarded when the site is started
+# again. Only root and the site can read it, as it holds bits of the site's memory.
+LogsDirectory=javaswing-blog
+LogsDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target
