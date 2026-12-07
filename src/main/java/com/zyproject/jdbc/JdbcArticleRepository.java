@@ -33,6 +33,8 @@ public final class JdbcArticleRepository implements ArticleRepository {
             + "c.alias as category_alias, c.description as category_description "
             + "from articles a left join users u on u.id=a.author_id left join categories c on c.id=a.category_id";
     private static final String SELECT_BY_ID = BASE_SELECT + " where a.id=?";
+    /** When an article was published: its first approval, or its creation when nothing ever approved it. */
+    private static final String PUBLISH_TIME = publishTime("a");
     private static final String INSERT = "insert into articles(author_id, category_id, title, content, status, "
             + "created_at, updated_at) values (?, ?, ?, ?, ?, current_timestamp, current_timestamp)";
     private static final String UPDATE = "update articles set category_id=?, title=?, content=?, status=?, "
@@ -51,7 +53,7 @@ public final class JdbcArticleRepository implements ArticleRepository {
     @Override
     public Optional<Article> findById(long id) {
         try (Connection connection = JdbcSupport.connection(dataSource)) {
-            return select(id, connection).values().stream().findFirst().map(ArticleRow::build);
+            return select(SELECT_BY_ID, connection, id).values().stream().findFirst().map(ArticleRow::build);
         } catch (SQLException e) {
             throw JdbcSupport.failure("find article", e);
         }
@@ -95,6 +97,24 @@ public final class JdbcArticleRepository implements ArticleRepository {
     }
 
     @Override
+    public Optional<Article> findNeighbour(long articleId, boolean newer) {
+        // The given article is read in the same statement: when it is missing or not published, its subquery
+        // returns no row, the row comparison is then unknown, and nothing is selected.
+        String comparison = newer ? ">" : "<";
+        String direction = newer ? " asc" : " desc";
+        String sql = BASE_SELECT + " where a.status=? and (" + PUBLISH_TIME + ", a.id) " + comparison
+                + " (select " + publishTime("g") + ", g.id from articles g where g.id=? and g.status=?)"
+                + " order by " + PUBLISH_TIME + direction + ", a.id" + direction + " limit 1";
+        String published = ArticleStatus.PUBLISHED.name();
+        try (Connection connection = JdbcSupport.connection(dataSource)) {
+            return select(sql, connection, published, articleId, published).values().stream().findFirst()
+                    .map(ArticleRow::build);
+        } catch (SQLException e) {
+            throw JdbcSupport.failure("find neighbouring article", e);
+        }
+    }
+
+    @Override
     public Article save(Article article) {
         return JdbcSupport.inTransaction(dataSource, "save article", connection -> {
             long id;
@@ -113,7 +133,7 @@ public final class JdbcArticleRepository implements ArticleRepository {
                 }
             }
             replaceTags(connection, id, article.tags());
-            return select(id, connection).values().iterator().next().build();
+            return select(SELECT_BY_ID, connection, id).values().iterator().next().build();
         });
     }
 
@@ -150,11 +170,15 @@ public final class JdbcArticleRepository implements ArticleRepository {
         }
     }
 
-    /** Reads one article, including its tags, on the caller's connection. */
-    private static Map<Long, ArticleRow> select(long id, Connection connection) throws SQLException {
+    /**
+     * Reads the articles of a select that starts with {@link #BASE_SELECT}, including their tags, on the caller's
+     * connection.
+     */
+    private static Map<Long, ArticleRow> select(String sql, Connection connection, Object... args)
+            throws SQLException {
         Map<Long, ArticleRow> rows = new LinkedHashMap<>();
-        try (PreparedStatement statement = connection.prepareStatement(SELECT_BY_ID)) {
-            statement.setLong(1, id);
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bind(statement, List.of(args));
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
                     rows.computeIfAbsent(rs.getLong("id"), ignored -> new ArticleRow(rs));
@@ -201,11 +225,18 @@ public final class JdbcArticleRepository implements ArticleRepository {
 
     private static String safeOrder(String requested) {
         return switch (requested) {
-            case "title" -> "a.title";
-            case "updated_at" -> "a.updated_at";
-            case "status" -> "a.status";
+            case ArticleQuery.SORT_TITLE -> "a.title";
+            case ArticleQuery.SORT_UPDATED_AT -> "a.updated_at";
+            case ArticleQuery.SORT_STATUS -> "a.status";
+            case ArticleQuery.SORT_PUBLISHED -> PUBLISH_TIME;
             default -> "a.created_at";
         };
+    }
+
+    /** The time an article was published, for a select that names the articles table with the given alias. */
+    private static String publishTime(String alias) {
+        return "coalesce((select min(e.created_at) from article_review_events e where e.article_id = " + alias
+                + ".id and e.decision = 'APPROVED'), " + alias + ".created_at)";
     }
 
     private static void bind(PreparedStatement statement, List<Object> args) throws SQLException {

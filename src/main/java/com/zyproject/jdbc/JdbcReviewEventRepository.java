@@ -11,6 +11,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 public final class JdbcReviewEventRepository implements ReviewEventRepository {
@@ -71,5 +76,31 @@ public final class JdbcReviewEventRepository implements ReviewEventRepository {
         } catch (SQLException e) {
             throw JdbcSupport.failure("find latest review event", e);
         }
+    }
+
+    @Override
+    public Map<Long, Instant> firstApprovals(Collection<Long> articleIds) {
+        if (articleIds.isEmpty()) {
+            return Map.of();
+        }
+        String sql = "select article_id, min(created_at) as first_approved from article_review_events "
+                + "where decision='APPROVED' and article_id in ("
+                + String.join(",", Collections.nCopies(articleIds.size(), "?")) + ") group by article_id";
+        Map<Long, Instant> firstApprovals = new HashMap<>();
+        try (var connection = JdbcSupport.connection(dataSource);
+             var statement = connection.prepareStatement(sql)) {
+            int index = 1;
+            for (Long articleId : articleIds) {
+                statement.setObject(index++, articleId);
+            }
+            try (var rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    firstApprovals.put(rs.getLong("article_id"), rs.getTimestamp("first_approved").toInstant());
+                }
+            }
+        } catch (SQLException e) {
+            throw JdbcSupport.failure("find first approvals", e);
+        }
+        return firstApprovals;
     }
 }

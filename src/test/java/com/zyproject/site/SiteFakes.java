@@ -6,6 +6,8 @@ import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.Category;
 import com.zyproject.domain.Comment;
 import com.zyproject.domain.PageResult;
+import com.zyproject.domain.ReviewDecision;
+import com.zyproject.domain.ReviewEvent;
 import com.zyproject.domain.Role;
 import com.zyproject.domain.Tag;
 import com.zyproject.domain.User;
@@ -13,11 +15,13 @@ import com.zyproject.repository.ArticleRepository;
 import com.zyproject.repository.CommentRepository;
 import com.zyproject.repository.DataAccessException;
 import com.zyproject.repository.LikeRepository;
+import com.zyproject.repository.ReviewEventRepository;
 import com.zyproject.repository.UserRepository;
 
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -78,6 +82,22 @@ final class SiteFakes {
         }
 
         @Override
+        public Optional<Article> findNeighbour(long articleId, boolean newer) {
+            failIfAsked();
+            Article given = rows.get(articleId);
+            if (given == null || given.status() != ArticleStatus.PUBLISHED) {
+                return Optional.empty();
+            }
+            // These rows have no review events, so each one was published when it was created.
+            List<Article> published = rows.values().stream().filter(a -> a.status() == ArticleStatus.PUBLISHED)
+                    .sorted(Comparator.comparing(Article::createdAt).thenComparing(Article::id)).toList();
+            int position = published.indexOf(given);
+            int neighbour = newer ? position + 1 : position - 1;
+            return neighbour < 0 || neighbour >= published.size() ? Optional.empty()
+                    : Optional.of(published.get(neighbour));
+        }
+
+        @Override
         public Article save(Article article) {
             throw new UnsupportedOperationException();
         }
@@ -96,6 +116,37 @@ final class SiteFakes {
             if (failure != null) {
                 throw failure;
             }
+        }
+    }
+
+    /** In-memory review log: a test adds each decision with the time the pages should show for it. */
+    static final class ReviewEvents implements ReviewEventRepository {
+        private final List<ReviewEvent> rows = new ArrayList<>();
+
+        void add(long articleId, ReviewDecision decision, Instant createdAt) {
+            rows.add(new ReviewEvent(rows.size() + 1L, articleId, 1, decision, "", createdAt));
+        }
+
+        @Override
+        public boolean apply(ReviewEvent event, ArticleStatus expected, ArticleStatus next) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<ReviewEvent> findLatest(long articleId) {
+            return rows.stream().filter(event -> event.articleId() == articleId)
+                    .reduce((older, newest) -> newest);
+        }
+
+        @Override
+        public Map<Long, Instant> firstApprovals(Collection<Long> articleIds) {
+            Map<Long, Instant> first = new HashMap<>();
+            for (Long articleId : articleIds) {
+                rows.stream().filter(event -> event.articleId() == articleId
+                        && event.decision() == ReviewDecision.APPROVED).map(ReviewEvent::createdAt)
+                        .min(Comparator.naturalOrder()).ifPresent(time -> first.put(articleId, time));
+            }
+            return first;
         }
     }
 

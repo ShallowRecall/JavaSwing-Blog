@@ -3,6 +3,7 @@ package com.zyproject.domain;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ArticleQueryTest {
     @Test
@@ -40,5 +41,22 @@ class ArticleQueryTest {
         assertEquals("Java", published.keyword());
         assertEquals(7L, published.authorId());
         assertEquals(3, published.page());
+    }
+
+    @Test
+    void aQueryCanBeOrderedByTheTimeTheArticleWasPublished() {
+        ArticleQuery published = new ArticleQuery("", 7L, null, "", null, 2, 10, ArticleQuery.SORT_PUBLISHED, true)
+                .withStatus(ArticleStatus.PUBLISHED);
+
+        assertEquals("published", published.sortBy());
+        assertTrue(published.descending());
+        assertEquals(ArticleStatus.PUBLISHED, published.status());
+        assertEquals(2, published.page());
+    }
+
+    @Test
+    void aBlankSortNameMeansTheTimeTheArticleWasCreated() {
+        assertEquals("created_at", new ArticleQuery("", null, null, "", null, 1, 10, " ", true).sortBy());
+        assertEquals("created_at", ArticleQuery.firstPage().sortBy());
     }
 }

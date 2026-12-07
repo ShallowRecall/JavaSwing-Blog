@@ -4,6 +4,9 @@ import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.ReviewEvent;
 import com.zyproject.repository.ReviewEventRepository;
 
+import java.time.Instant;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 
 /** In-memory review log that remembers the newest event and moves the article store the way the database would. */
@@ -43,5 +46,10 @@ final class RecordingEvents implements ReviewEventRepository {
     @Override
     public Optional<ReviewEvent> findLatest(long articleId) {
         return Optional.ofNullable(newest);
+    }
+
+    @Override
+    public Map<Long, Instant> firstApprovals(Collection<Long> articleIds) {
+        throw new UnsupportedOperationException();
     }
 }

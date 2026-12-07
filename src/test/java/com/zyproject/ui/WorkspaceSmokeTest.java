@@ -25,8 +25,11 @@ import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -53,6 +56,11 @@ class WorkspaceSmokeTest {
         public PageResult<Article> search(ArticleQuery query) {
             LOADS.incrementAndGet();
             return new PageResult<>(List.of(), 0, query.page(), query.pageSize());
+        }
+
+        @Override
+        public Optional<Article> findNeighbour(long articleId, boolean newer) {
+            throw new UnsupportedOperationException();
         }
 
         @Override
@@ -123,6 +131,11 @@ class WorkspaceSmokeTest {
         public Optional<ReviewEvent> findLatest(long articleId) {
             LOADS.incrementAndGet();
             return Optional.empty();
+        }
+
+        @Override
+        public Map<Long, Instant> firstApprovals(Collection<Long> articleIds) {
+            throw new UnsupportedOperationException();
         }
     };
 

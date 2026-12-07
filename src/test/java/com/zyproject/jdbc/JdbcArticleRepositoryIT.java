@@ -6,6 +6,8 @@ import com.zyproject.domain.ArticleQuery;
 import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.Category;
 import com.zyproject.domain.PageResult;
+import com.zyproject.domain.ReviewDecision;
+import com.zyproject.domain.ReviewEvent;
 import com.zyproject.domain.Role;
 import com.zyproject.domain.Tag;
 import com.zyproject.domain.User;
@@ -13,6 +15,7 @@ import com.zyproject.repository.ArticleRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -30,6 +33,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "blog.it", matches = "true", disabledReason = "Set -Dblog.it=true to run database integration tests; Docker is required")
 class JdbcArticleRepositoryIT {
+    /**
+     * A week long past. Every article the tests leave to the clock gets a later time, so articles published on one
+     * of these days are neighbours only of those published on the same days: a test that asks for a neighbour
+     * therefore uses days on which no other test publishes.
+     */
+    private static final Instant MONDAY = Instant.parse("2020-01-06T00:00:00Z");
+    private static final Instant TUESDAY = MONDAY.plusSeconds(86_400);
+    private static final Instant WEDNESDAY = TUESDAY.plusSeconds(86_400);
+    private static final Instant THURSDAY = WEDNESDAY.plusSeconds(86_400);
+    private static final Instant FRIDAY = THURSDAY.plusSeconds(86_400);
+    private static final Instant SATURDAY = FRIDAY.plusSeconds(86_400);
+    private static final Instant SUNDAY = SATURDAY.plusSeconds(86_400);
+
     private final ArticleRepository articles = TestDatabase.articles();
 
     @Test
@@ -227,6 +243,230 @@ class JdbcArticleRepositoryIT {
 
         assertSearchResult(search(alice, "", null, null), byAlice);
         assertSearchResult(search(bob, "", null, null), byBob);
+    }
+
+    @Test
+    void publishedArticlesAreOrderedByTheTimeOfTheirFirstApproval() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article writtenFirst = pendingArticle(author);
+        Article writtenSecond = pendingArticle(author);
+        Article approvedFirst = approvedAt(admin, writtenSecond, MONDAY);
+        Article approvedSecond = approvedAt(admin, writtenFirst, TUESDAY);
+
+        assertEquals(List.of(approvedSecond.id(), approvedFirst.id()), published(author, "published", true));
+        assertEquals(List.of(approvedFirst.id(), approvedSecond.id()), published(author, "published", false));
+        // By the time they were created, which used to decide, they come the other way round.
+        assertEquals(List.of(writtenSecond.id(), writtenFirst.id()), published(author, "created_at", true));
+    }
+
+    @Test
+    void anArticleIsPublishedWhenItIsApprovedNotWhenItIsSubmittedOrRejected() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article draft = save(author, "Waiting for a review", "Body", ArticleStatus.DRAFT, null,
+                Set.of(tagNamed("Java")));
+        Article approvedOnce = pendingArticle(author);
+        reviewedAt(admin, draft, ReviewDecision.SUBMITTED, "", ArticleStatus.DRAFT, ArticleStatus.PENDING_REVIEW,
+                MONDAY);
+        reviewedAt(admin, draft, ReviewDecision.REJECTED, "Needs work", ArticleStatus.PENDING_REVIEW,
+                ArticleStatus.DRAFT, TUESDAY);
+        assertTrue(TestDatabase.articles().updateStatus(draft.id(), ArticleStatus.DRAFT,
+                ArticleStatus.PENDING_REVIEW));
+        Article approvedOnSecondReview = reviewedAt(admin, draft, ReviewDecision.APPROVED, "Better",
+                ArticleStatus.PENDING_REVIEW, ArticleStatus.PUBLISHED, WEDNESDAY);
+        Article approvedOnFirstReview = approvedAt(admin, approvedOnce, TUESDAY);
+
+        // Only the approval counts: had its submission or rejection counted, it would be the older one.
+        assertEquals(List.of(approvedOnSecondReview.id(), approvedOnFirstReview.id()),
+                published(author, "published", true));
+    }
+
+    @Test
+    void editingAPublishedArticleDoesNotMoveIt() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article approvedEarlier = approvedAt(admin, pendingArticle(author), MONDAY);
+        Article approvedLater = approvedAt(admin, pendingArticle(author), TUESDAY);
+        assertTrue(articles.update(new Article(approvedEarlier.id(), approvedEarlier.authorId(),
+                approvedEarlier.authorName(), "Corrected title", "The body without the typo", ArticleStatus.PUBLISHED,
+                null, approvedEarlier.tags(), approvedEarlier.createdAt(), approvedEarlier.updatedAt())));
+        // The correction is the latest change made to either article.
+        StoredTimes.articleUpdatedAt(approvedLater.id(), TUESDAY);
+        StoredTimes.articleUpdatedAt(approvedEarlier.id(), WEDNESDAY);
+
+        assertEquals(List.of(approvedEarlier.id(), approvedLater.id()), published(author, "updated_at", true));
+        assertEquals(List.of(approvedLater.id(), approvedEarlier.id()), published(author, "published", true));
+    }
+
+    @Test
+    void anArticleThatWasNeverApprovedIsOrderedByTheTimeItWasCreated() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article insertedBefore = insertedPublishedAt(author, MONDAY);
+        Article approved = approvedAt(admin, pendingArticle(author), TUESDAY);
+        Article insertedAfter = insertedPublishedAt(author, WEDNESDAY);
+
+        assertEquals(List.of(insertedAfter.id(), approved.id(), insertedBefore.id()),
+                published(author, "published", true));
+    }
+
+    @Test
+    void anArticleApprovedAgainKeepsItsPlaceInTheOrder() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article approvedFirst = pendingArticle(author);
+        Article approvedSecond = pendingArticle(author);
+        approvedAt(admin, approvedFirst, MONDAY);
+        approvedAt(admin, approvedSecond, TUESDAY);
+        takeOffline(admin, approvedFirst);
+        resubmit(approvedFirst);
+        Article approvedAgain = approvedAt(admin, approvedFirst, WEDNESDAY);
+
+        assertEquals(List.of(approvedSecond.id(), approvedAgain.id()), published(author, "published", true));
+    }
+
+    @Test
+    void neighboursAreThePublishedArticlesAroundOneInTheOrderOfPublishing() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article writtenFirst = pendingArticle(author);
+        Article writtenSecond = pendingArticle(author);
+        Article oldest = approvedAt(admin, writtenSecond, THURSDAY);
+        Article middle = insertedPublishedAt(author, FRIDAY);
+        Article newest = approvedAt(admin, writtenFirst, SATURDAY);
+
+        assertEquals(List.of(newest.id(), middle.id(), oldest.id()), published(author, "published", true));
+        // By the time they were created, which the order does not follow, the inserted one comes last.
+        assertEquals(List.of(writtenSecond.id(), writtenFirst.id(), middle.id()),
+                published(author, "created_at", true));
+        assertEquals(newest, articles.findNeighbour(middle.id(), true).orElseThrow());
+        assertEquals(oldest, articles.findNeighbour(middle.id(), false).orElseThrow());
+        assertEquals(middle, articles.findNeighbour(oldest.id(), true).orElseThrow());
+        assertEquals(middle, articles.findNeighbour(newest.id(), false).orElseThrow());
+    }
+
+    @Test
+    void articlesPublishedInTheSameSecondAreOrderedByIdAndSoAreTheirNeighbours() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article approvedFirst = approvedAt(admin, pendingArticle(author), SUNDAY);
+        Article approvedSecond = approvedAt(admin, pendingArticle(author), SUNDAY);
+
+        assertEquals(List.of(approvedSecond.id(), approvedFirst.id()), published(author, "published", true));
+        assertEquals(List.of(approvedFirst.id(), approvedSecond.id()), published(author, "published", false));
+        assertEquals(approvedFirst, articles.findNeighbour(approvedSecond.id(), false).orElseThrow());
+        assertEquals(approvedSecond, articles.findNeighbour(approvedFirst.id(), true).orElseThrow());
+    }
+
+    @Test
+    void everyNeighbourIsTheAdjacentArticleOfTheListingAndTheEndsHaveNone() {
+        List<Article> oldestFirst = listedOldestFirst();
+
+        assertTrue(articles.findNeighbour(oldestFirst.get(0).id(), false).isEmpty());
+        for (int position = 1; position < oldestFirst.size(); position++) {
+            assertEquals(oldestFirst.get(position - 1),
+                    articles.findNeighbour(oldestFirst.get(position).id(), false).orElseThrow());
+            assertEquals(oldestFirst.get(position),
+                    articles.findNeighbour(oldestFirst.get(position - 1).id(), true).orElseThrow());
+        }
+
+        assertTrue(articles.findNeighbour(listedNewestFirst().get(0).id(), true).isEmpty());
+    }
+
+    @Test
+    void anArticleThatIsNotPublishedHasNoNeighbourAndIsSkippedByTheOthers() {
+        User author = TestDatabase.newUser(Role.AUTHOR);
+        User admin = TestDatabase.newUser(Role.ADMIN);
+        Article older = approve(admin, pendingArticle(author));
+        Article takenOffline = approve(admin, pendingArticle(author));
+        Article newer = approve(admin, pendingArticle(author));
+        takeOffline(admin, takenOffline);
+        Article draft = save(author, "Still a draft", "Body", ArticleStatus.DRAFT, null, Set.of());
+        Article pending = pendingArticle(author);
+
+        assertTrue(articles.findNeighbour(takenOffline.id(), true).isEmpty());
+        assertTrue(articles.findNeighbour(takenOffline.id(), false).isEmpty());
+        assertTrue(articles.findNeighbour(draft.id(), true).isEmpty());
+        assertTrue(articles.findNeighbour(draft.id(), false).isEmpty());
+        assertTrue(articles.findNeighbour(pending.id(), true).isEmpty());
+        assertTrue(articles.findNeighbour(pending.id(), false).isEmpty());
+        assertTrue(articles.findNeighbour(-1L, true).isEmpty());
+        assertTrue(articles.findNeighbour(-1L, false).isEmpty());
+        // The article that went offline was published between the other two, and is stepped over.
+        assertEquals(older.id(), articles.findNeighbour(newer.id(), false).orElseThrow().id());
+        assertEquals(newer.id(), articles.findNeighbour(older.id(), true).orElseThrow().id());
+    }
+
+    /** A new article is published, so one waiting for its first review is saved with that status directly. */
+    private static Article pendingArticle(User author) {
+        return save(author, "Waiting for a review", "Body", ArticleStatus.PENDING_REVIEW, null,
+                Set.of(tagNamed("Java")));
+    }
+
+    /** Records the administrator's decision the way a review does, and returns the article as it is stored
+     * afterwards. */
+    private static Article review(User admin, Article article, ReviewDecision decision, String reason,
+                                  ArticleStatus expected, ArticleStatus next) {
+        assertTrue(TestDatabase.reviewEvents().apply(new ReviewEvent(0, article.id(), admin.id(), decision, reason,
+                null), expected, next));
+        return TestDatabase.articles().findById(article.id()).orElseThrow();
+    }
+
+    /** The same decision, stored as made at the given time. */
+    private static Article reviewedAt(User admin, Article article, ReviewDecision decision, String reason,
+                                      ArticleStatus expected, ArticleStatus next, Instant decidedOn) {
+        Article reviewed = review(admin, article, decision, reason, expected, next);
+        StoredTimes.lastEventCreatedAt(article.id(), decidedOn);
+        return reviewed;
+    }
+
+    /** Approves the article the way an administrator's review does. */
+    private static Article approve(User admin, Article pending) {
+        return review(admin, pending, ReviewDecision.APPROVED, "Looks good", ArticleStatus.PENDING_REVIEW,
+                ArticleStatus.PUBLISHED);
+    }
+
+    /** The same approval, stored as made at the given time. */
+    private static Article approvedAt(User admin, Article pending, Instant approvedOn) {
+        return reviewedAt(admin, pending, ReviewDecision.APPROVED, "Looks good", ArticleStatus.PENDING_REVIEW,
+                ArticleStatus.PUBLISHED, approvedOn);
+    }
+
+    /** An article saved as published without a review, as the first ones were, so that it was published when it
+     * was created. */
+    private static Article insertedPublishedAt(User author, Instant createdAt) {
+        Article inserted = save(author, "Published without a review", "Body", ArticleStatus.PUBLISHED, null, Set.of());
+        StoredTimes.articleCreatedAt(inserted.id(), createdAt);
+        return TestDatabase.articles().findById(inserted.id()).orElseThrow();
+    }
+
+    private static void takeOffline(User admin, Article article) {
+        review(admin, article, ReviewDecision.OFFLINE, "Outdated", ArticleStatus.PUBLISHED, ArticleStatus.OFFLINE);
+    }
+
+    /** The way an offline article comes back under review: the author's edit makes it a draft, then submits it. */
+    private static void resubmit(Article article) {
+        assertTrue(TestDatabase.articles().updateStatus(article.id(), ArticleStatus.OFFLINE, ArticleStatus.DRAFT));
+        assertTrue(TestDatabase.articles().updateStatus(article.id(), ArticleStatus.DRAFT,
+                ArticleStatus.PENDING_REVIEW));
+    }
+
+    /** The ids of the author's published articles in the given order, newest or oldest first. */
+    private static List<Long> published(User author, String sortBy, boolean descending) {
+        return ids(TestDatabase.articles().search(new ArticleQuery("", author.id(), null, "", ArticleStatus.PUBLISHED,
+                1, 20, sortBy, descending)));
+    }
+
+    /** Every published article in the database, which the integration tests share, oldest first. */
+    private static List<Article> listedOldestFirst() {
+        return TestDatabase.articles().search(new ArticleQuery("", null, null, "", ArticleStatus.PUBLISHED, 1, 100,
+                "published", false)).items();
+    }
+
+    private static List<Article> listedNewestFirst() {
+        return TestDatabase.articles().search(new ArticleQuery("", null, null, "", ArticleStatus.PUBLISHED, 1, 100,
+                "published", true)).items();
     }
 
     private static Article save(User author, String title, String content) {

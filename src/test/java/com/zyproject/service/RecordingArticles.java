@@ -31,6 +31,11 @@ final class RecordingArticles implements ArticleRepository {
     }
 
     @Override
+    public Optional<Article> findNeighbour(long articleId, boolean newer) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
     public Article save(Article article) {
         saved = article;
         return article;

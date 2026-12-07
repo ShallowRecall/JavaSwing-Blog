@@ -3,6 +3,9 @@ package com.zyproject.repository;
 import com.zyproject.domain.ArticleStatus;
 import com.zyproject.domain.ReviewEvent;
 
+import java.time.Instant;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 
 public interface ReviewEventRepository {
@@ -14,4 +17,12 @@ public interface ReviewEventRepository {
     boolean apply(ReviewEvent event, ArticleStatus expected, ArticleStatus next);
 
     Optional<ReviewEvent> findLatest(long articleId);
+
+    /**
+     * For each of the given articles that was ever approved, the time of its first approval, so an article that
+     * goes offline and is approved again keeps the time it was first published. Articles that were only submitted
+     * or rejected, and unknown ids, get no entry. An empty collection returns an empty map without reading the
+     * database.
+     */
+    Map<Long, Instant> firstApprovals(Collection<Long> articleIds);
 }
