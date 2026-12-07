@@ -1,11 +1,28 @@
 package com.zyproject.site;
 
+import org.commonmark.Extension;
+import org.commonmark.ext.gfm.tables.TablesExtension;
+import org.commonmark.node.AbstractVisitor;
+import org.commonmark.node.Block;
+import org.commonmark.node.Code;
+import org.commonmark.node.CustomNode;
+import org.commonmark.node.FencedCodeBlock;
+import org.commonmark.node.HardLineBreak;
+import org.commonmark.node.HtmlBlock;
+import org.commonmark.node.HtmlInline;
+import org.commonmark.node.IndentedCodeBlock;
+import org.commonmark.node.Node;
+import org.commonmark.node.SoftLineBreak;
+import org.commonmark.node.Text;
+import org.commonmark.parser.Parser;
+import org.commonmark.renderer.html.DefaultUrlSanitizer;
+import org.commonmark.renderer.html.HtmlRenderer;
+
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
 
 /** Turns stored text into text that is safe to put in a page. */
@@ -14,6 +31,16 @@ final class Html {
             .withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
             .withZone(ZoneId.systemDefault());
+    private static final List<Extension> EXTENSIONS = List.of(TablesExtension.create());
+    /** The library documents the parser and the renderer as built once and then used from several threads. */
+    private static final Parser PARSER = Parser.builder().extensions(EXTENSIONS).build();
+    private static final HtmlRenderer RENDERER = HtmlRenderer.builder()
+            .extensions(EXTENSIONS)
+            .softbreak("<br>")
+            .escapeHtml(true)
+            .sanitizeUrls(true)
+            .urlSanitizer(new DefaultUrlSanitizer(List.of("http", "https", "mailto")))
+            .build();
 
     private Html() {
     }
@@ -72,9 +99,12 @@ final class Html {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    /** The opening of a text on one line, with its whitespace collapsed and an ellipsis where it was cut. */
+    /**
+     * The opening of a text on one line, with its whitespace collapsed and an ellipsis where it was cut. It holds
+     * the words a reader sees, without the marks that format them.
+     */
     static String excerpt(String text, int limit) {
-        String line = text.strip().replaceAll("\\s+", " ");
+        String line = plain(text).replaceAll("\\s+", " ").strip();
         if (line.length() <= limit) {
             return line;
         }
@@ -82,32 +112,73 @@ final class Html {
         return line.substring(0, end).stripTrailing() + "…";
     }
 
-    /**
-     * The text of an article as HTML. Lines indented by a tab or by four spaces form a code block, and every other
-     * line is shown as written, with its line breaks.
-     */
-    static String body(String text) {
+    /** The words of a text as a reader sees them, without the marks that give them their format. */
+    private static String plain(String text) {
         StringBuilder out = new StringBuilder();
-        List<String> run = new ArrayList<>();
-        boolean code = false;
-        for (String line : text.replace("\r\n", "\n").split("\n", -1)) {
-            boolean indented = line.startsWith("\t") || line.startsWith("    ");
-            if (indented != code && !run.isEmpty()) {
-                appendBlock(out, run, code);
+        AbstractVisitor words = new AbstractVisitor() {
+            // A block is followed by a space, so that it does not run into the next one. What a link, an image, or
+            // an emphasis holds belongs to its sentence, which is why it is not set apart.
+            @Override
+            protected void visitChildren(Node parent) {
+                for (Node node = parent.getFirstChild(); node != null; node = node.getNext()) {
+                    node.accept(this);
+                    if (node instanceof Block || node instanceof CustomNode) {
+                        out.append(' ');
+                    }
+                }
             }
-            code = indented;
-            run.add(indented ? line.replaceFirst("^(?: {4}|\t)", "") : line);
-        }
-        appendBlock(out, run, code);
+
+            @Override
+            public void visit(Text node) {
+                out.append(node.getLiteral());
+            }
+
+            @Override
+            public void visit(Code node) {
+                out.append(node.getLiteral());
+            }
+
+            @Override
+            public void visit(FencedCodeBlock node) {
+                out.append(node.getLiteral());
+            }
+
+            @Override
+            public void visit(IndentedCodeBlock node) {
+                out.append(node.getLiteral());
+            }
+
+            @Override
+            public void visit(HtmlInline node) {
+                out.append(node.getLiteral());
+            }
+
+            @Override
+            public void visit(HtmlBlock node) {
+                out.append(node.getLiteral());
+            }
+
+            @Override
+            public void visit(SoftLineBreak node) {
+                out.append(' ');
+            }
+
+            @Override
+            public void visit(HardLineBreak node) {
+                out.append(' ');
+            }
+        };
+        PARSER.parse(text).accept(words);
         return out.toString();
     }
 
-    /** The blank lines around a block are what keep it apart from its neighbours, so they are not part of it. */
-    private static void appendBlock(StringBuilder out, List<String> run, boolean code) {
-        String block = String.join("\n", run).strip();
-        if (!block.isEmpty()) {
-            out.append(code ? "<pre><code>" + esc(block) + "</code></pre>" : "<p>" + esc(block) + "</p>");
-        }
-        run.clear();
+    /**
+     * The text of an article as HTML, rendered from its Markdown: headings, emphasis, lists, quotations, tables,
+     * links, images, and code, fenced or on lines indented by a tab or by four spaces. A line break inside a
+     * paragraph stays a line break, as authors press Enter to break a line. HTML in the text is shown as text, and
+     * a link or an image keeps its address only when that address is relative or uses http, https, or mailto.
+     */
+    static String body(String text) {
+        return RENDERER.render(PARSER.parse(text));
     }
 }

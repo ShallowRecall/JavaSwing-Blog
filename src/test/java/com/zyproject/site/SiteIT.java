@@ -62,7 +62,7 @@ class SiteIT {
             assertTrue(home.contains("href=\"/article/" + article.id() + "\">集成测试文章 &lt;b&gt;</a>"));
             assertTrue(home.contains("href=\"/tag/" + Html.segment(tag.alias()) + "\">" + Html.esc(tag.name())
                     + "</a>"));
-            assertTrue(page.contains("<p>第一段</p><pre><code>select 1;</code></pre><p>第二段 &amp; 结尾</p>"));
+            assertTrue(page.contains("<p>第一段</p>\n<pre><code>select 1;\n</code></pre>\n<p>第二段 &amp; 结尾</p>\n"));
             assertTrue(page.contains(author.username()));
             assertTrue(page.contains("一条评论 &amp; 一个符号"));
             assertTrue(page.contains("1 人喜欢"));

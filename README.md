@@ -63,8 +63,10 @@ mvn exec:java -Dblog.main.class=com.zyproject.SiteApplication
 ```
 
 Open <http://127.0.0.1:8080>. Stop it with Ctrl+C. An article appears on the site as soon as it is approved and
-leaves it when it is taken offline. In an article, lines indented by four spaces or a tab are shown as a code
-block; every other line is shown as written.
+leaves it when it is taken offline. An article is written in Markdown: headings, emphasis, lists, quotations,
+tables, links, and code blocks are shown formatted, and a line break inside a paragraph stays a line break. After a
+blank line, lines indented by four spaces or a tab are a code block. HTML in the text is shown as text, and an image
+is shown only when the site itself serves it, because the site loads nothing from other sites.
 
 | Setting | Property | Environment variable | Default |
 | --- | --- | --- | --- |

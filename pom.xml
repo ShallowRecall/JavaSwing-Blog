@@ -18,6 +18,7 @@
         <junit.version>5.11.0</junit.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <flyway.version>11.20.3</flyway.version>
+        <commonmark.version>0.33.0</commonmark.version>
     </properties>
 
     <dependencyManagement>
@@ -74,6 +75,16 @@
             <groupId>com.formdev</groupId>
             <artifactId>flatlaf</artifactId>
             <version>3.5.4</version>
+        </dependency>
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark</artifactId>
+            <version>${commonmark.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark-ext-gfm-tables</artifactId>
+            <version>${commonmark.version}</version>
         </dependency>
 
         <dependency>

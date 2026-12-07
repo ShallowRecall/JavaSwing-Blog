@@ -680,16 +680,19 @@ a.chip:hover {
   overflow-wrap: anywhere;
 }
 
+.article__body > :first-child {
+  margin-top: 0;
+}
+
 .article__body p {
   margin: 0 0 1.1em;
-  white-space: pre-wrap;
 }
 
 .article__body p:last-child {
   margin-bottom: 0;
 }
 
-/* Four spaces or a tab at the start of a line make it part of a code block. */
+/* A fenced block, or four spaces or a tab at the start of a line, make a code block. */
 .article__body pre {
   margin: 1.25em 0;
   padding: 14px 16px;
@@ -700,6 +703,138 @@ a.chip:hover {
   font: 14px/1.65 var(--mono);
   white-space: pre;
   tab-size: 4;
+}
+
+.article__body h1,
+.article__body h2,
+.article__body h3,
+.article__body h4,
+.article__body h5,
+.article__body h6 {
+  margin: 1.6em 0 0.6em;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.article__body h1 {
+  font-size: 26px;
+}
+
+.article__body h2 {
+  font-size: 22px;
+}
+
+.article__body h3 {
+  font-size: 19px;
+}
+
+.article__body h4 {
+  font-size: 17px;
+}
+
+.article__body h5,
+.article__body h6 {
+  font-size: 15px;
+}
+
+.article__body h6 {
+  color: var(--ink-2);
+}
+
+.article__body ul,
+.article__body ol {
+  margin: 0 0 1.1em;
+  padding-left: 1.6em;
+}
+
+.article__body li + li {
+  margin-top: 0.3em;
+}
+
+.article__body li > ul,
+.article__body li > ol {
+  margin: 0.3em 0 0;
+}
+
+/* A list with blank lines between its items wraps each one in a paragraph, and those keep a paragraph's space. */
+.article__body li > p:last-child {
+  margin-bottom: 1.1em;
+}
+
+.article__body blockquote {
+  margin: 1.25em 0;
+  padding: 0.25em 0 0.25em 1.25em;
+  border-left: 3px solid var(--border);
+  color: var(--ink-2);
+}
+
+/* A wide table scrolls sideways instead of squeezing its cells. */
+.article__body table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  margin: 1.25em 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.article__body th,
+.article__body td {
+  min-width: 6em;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+.article__body th {
+  background: var(--code);
+  font-weight: 650;
+}
+
+.article__body th[align="center"],
+.article__body td[align="center"] {
+  text-align: center;
+}
+
+.article__body th[align="right"],
+.article__body td[align="right"] {
+  text-align: right;
+}
+
+.article__body img {
+  max-width: 100%;
+  vertical-align: middle;
+  border-radius: var(--radius);
+}
+
+.article__body a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.article__body hr {
+  margin: 2em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.article__body code {
+  padding: 0.15em 0.4em;
+  background: var(--surface);
+  border-radius: 4px;
+  font: 0.85em/1.6 var(--mono);
+}
+
+.article__body pre code {
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  font: inherit;
 }
 
 .article__footer {

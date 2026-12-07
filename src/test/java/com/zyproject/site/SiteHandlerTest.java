@@ -98,12 +98,30 @@ class SiteHandlerTest {
         String page = body("/article/" + id);
 
         assertTrue(page.contains("<h1 class=\"article__title\">标题 &amp; 更多</h1>"));
-        assertTrue(page.contains("<p>第一段</p><pre><code>select 1;</code></pre><p>第二段</p>"));
+        assertTrue(page.contains("<p>第一段</p>\n<pre><code>select 1;\n</code></pre>\n<p>第二段</p>\n"));
         assertTrue(page.contains("读者甲"));
         assertTrue(page.contains("写得不错 &lt;script&gt;"));
         assertTrue(page.contains("1 人喜欢"));
         assertTrue(page.contains("约 1 分钟"));
         assertTrue(page.contains("href=\"/tag/java\">Java</a>"));
+    }
+
+    @Test
+    void anArticleWrittenInMarkdownComesOutRendered() throws Exception {
+        long id = articles.add(ArticleStatus.PUBLISHED, "Markdown 文章", "## 小节\n\n- **第一项**\n- 第二项\n\n"
+                + "> 引用\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n<script>alert(1)</script>\n\n[链接](javascript:alert(1))",
+                NOTES, MONDAY, JAVA);
+
+        String page = body("/article/" + id);
+
+        assertTrue(page.contains("<h2>小节</h2>\n<ul>\n<li><strong>第一项</strong></li>\n<li>第二项</li>\n</ul>"));
+        assertTrue(page.contains("<blockquote>\n<p>引用</p>\n</blockquote>"));
+        assertTrue(page.contains("<th>a</th>\n<th>b</th>"));
+        assertTrue(page.contains("<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n<p><a rel=\"nofollow\" href=\"\">链接</a></p>"));
+        assertFalse(page.contains("<script>"));
+
+        assertTrue(body("/").contains("<p class=\"article-item__excerpt\">小节 第一项 第二项 引用 a b 1 2 "
+                + "&lt;script&gt;alert(1)&lt;/script&gt; 链接</p>"));
     }
 
     @Test
@@ -128,7 +146,7 @@ class SiteHandlerTest {
         String search = body("/search?q=%22%3E%3Cimg%20src%3Dx%3E");
 
         assertTrue(article.contains("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"));
-        assertTrue(article.contains("内容 &quot;quoted&quot; &#39;single&#39; &amp; more"));
+        assertTrue(article.contains("<p>内容 &quot;quoted&quot; 'single' &amp; more</p>"));
         assertTrue(search.contains("value=\"&quot;&gt;&lt;img src=x&gt;\""));
         assertFalse(search.contains("<img src=x>"));
         assertEquals("\"><img src=x>", articles.lastQuery.keyword());
