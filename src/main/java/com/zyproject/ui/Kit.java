@@ -219,11 +219,21 @@ final class Kit {
      * Sizes a window to what it holds, on the event dispatch thread. Text that wraps, such as a form's complaint,
      * is measured at the width it is laid out in, which is known only once the window has had a size: packing
      * lays it out, and it asks for the height of the lines it broke into. Packed once, a form with a one-line
-     * complaint is left as tall as if it had two.
+     * complaint is left as tall as if it had two. So the window is packed again until it has the size its content
+     * asks for, having forgotten each size it measured before: macOS may hand a window an older size while a pack
+     * is resizing it, and AWT then takes the window for unchanged, so that packing it again only gives it the
+     * size it measured first.
      */
     static void fit(Window dialog) {
         dialog.pack();
-        dialog.pack();
+        for (int again = 0; again < 3; again++) {
+            dialog.invalidate();
+            Dimension wanted = dialog.getPreferredSize();
+            if (wanted.equals(dialog.getSize())) {
+                return;
+            }
+            dialog.pack();
+        }
     }
 
     /**

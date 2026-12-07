@@ -16,8 +16,8 @@ import java.awt.Frame;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
+import java.awt.Insets;
 import java.awt.RenderingHints;
-import java.awt.Window;
 import java.awt.image.BufferedImage;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -116,45 +116,128 @@ class KitTest {
     void aFormIsOnlyAsTallAsItsComplaintNeeds() throws Exception {
         assumeFalse(GraphicsEnvironment.isHeadless(), "A display is needed to lay components out");
         new DefaultThemeProvider("flatlaf-light").install();
-        // A complaint that takes two lines in the width a form that has not been sized yet assumes for it, and
-        // one line in the width the form turns out to have.
-        String complaint = "用户名「";
-        while (WrappedLabel.widthOf(complaint + "」已存在，请换一个", UiTheme.font(Font.PLAIN, 13))
-                < UiTheme.px(300)) {
-            complaint += "a";
-        }
-        String whole = complaint + "」已存在，请换一个";
-        ProblemLabel problem = new ProblemLabel();
-        JTextField field = Kit.field(null);
-        // As wide as a form is with a button across its foot; the complaint is first measured without a width.
         JDialog dialog = new JDialog((Frame) null);
-        JComponent foot = (JComponent) Box.createRigidArea(new Dimension(UiTheme.px(348), 0));
-        SwingUtilities.invokeAndWait(() -> {
-            dialog.setContentPane(Kit.stack(problem, Kit.gap(24), Kit.fieldRow("用户名", field), Kit.gap(24),
-                    foot));
-            problem.report(whole);
-            // A window is sized where it is always handled, on the event dispatch thread.
-            Kit.fit(dialog);
-            assertEquals(lineHeight(problem), problem.getHeight(), "the complaint is one line where it lies");
-            assertEquals(UiTheme.px(348), problem.getWidth(), "as wide as the form");
-        });
         try {
+            SwingUtilities.invokeAndWait(() -> {
+                ProblemLabel problem = complaintForm(dialog, twoLineComplaint());
+                // A window is sized where it is always handled, on the event dispatch thread.
+                Kit.fit(dialog);
+                assertEquals(lineHeight(problem), problem.getHeight(), "the complaint is one line where it lies");
+                assertEquals(UiTheme.px(348), problem.getWidth(), "as wide as the form");
+            });
             settle(dialog);
-            JComponent content = (JComponent) dialog.getContentPane();
-            int room = dialog.getHeight() - dialog.getInsets().top - dialog.getInsets().bottom;
-            assertEquals(content.getPreferredSize().height, room, "and the form is only as tall as that leaves it");
+            SwingUtilities.invokeAndWait(() -> assertEquals(contentHeight(dialog), roomForContent(dialog),
+                    "and the form is only as tall as that leaves it"));
         } finally {
             dialog.dispose();
         }
     }
 
-    /** macOS gives a window the size it was asked for a moment after it was asked, so the size is waited for. */
-    private static void settle(Window window) throws InterruptedException {
-        Dimension asked = window.getPreferredSize();
-        long giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!window.getSize().equals(asked) && System.nanoTime() < giveUp) {
-            Thread.sleep(20);
+    @Test
+    void aWindowThatKeepsTheHeightItMeasuredFirstIsFittedAllTheSame() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "A display is needed to lay components out");
+        new DefaultThemeProvider("flatlaf-light").install();
+        KeepingFirstSize dialog = new KeepingFirstSize();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                complaintForm(dialog, twoLineComplaint());
+                // As on macOS when an older size arrives while a pack resizes the window: the window is not told
+                // it was sized, keeps the height it measured before it was laid out, and packing it again does nothing.
+                dialog.keeping = true;
+                dialog.pack();
+                dialog.keeping = false;
+                dialog.pack();
+                assertTrue(roomForContent(dialog) > contentHeight(dialog), "packed twice, the form is too tall");
+                Kit.fit(dialog);
+                assertEquals(contentHeight(dialog) + dialog.getInsets().top + dialog.getInsets().bottom,
+                        dialog.getPreferredSize().height, "and fitting gives the form its height");
+            });
+            settle(dialog);
+            SwingUtilities.invokeAndWait(() -> assertEquals(contentHeight(dialog), roomForContent(dialog),
+                    "and the window is only as tall as that leaves it"));
+        } finally {
+            dialog.dispose();
         }
+    }
+
+    /** A dialog that is not invalidated while it keeps a size, as one is not when a pack is told it changed nothing. */
+    private static final class KeepingFirstSize extends JDialog {
+        private boolean keeping;
+
+        KeepingFirstSize() {
+            super((Frame) null);
+        }
+
+        @Override
+        public void invalidate() {
+            if (!keeping) {
+                super.invalidate();
+            }
+        }
+    }
+
+    /**
+     * A complaint that takes two lines in the width a form that has not been sized yet assumes for it, and one
+     * line in the width the form turns out to have.
+     */
+    private static String twoLineComplaint() {
+        String complaint = "用户名「";
+        while (WrappedLabel.widthOf(complaint + "」已存在，请换一个", UiTheme.font(Font.PLAIN, 13))
+                < UiTheme.px(300)) {
+            complaint += "a";
+        }
+        return complaint + "」已存在，请换一个";
+    }
+
+    /**
+     * Puts a form in a dialog and complains in it, and gives the line that complains. The form is as wide as one
+     * with a button across its foot, which is wider than the complaint is first measured at.
+     */
+    private static ProblemLabel complaintForm(JDialog dialog, String complaint) {
+        ProblemLabel problem = new ProblemLabel();
+        JComponent foot = (JComponent) Box.createRigidArea(new Dimension(UiTheme.px(348), 0));
+        dialog.setContentPane(Kit.stack(problem, Kit.gap(24), Kit.fieldRow("用户名", Kit.field(null)), Kit.gap(24),
+                foot));
+        problem.report(complaint);
+        return problem;
+    }
+
+    /** The height the form in a dialog asks for. */
+    private static int contentHeight(JDialog dialog) {
+        return dialog.getContentPane().getPreferredSize().height;
+    }
+
+    /** The height a dialog leaves for its form, under its title bar. */
+    private static int roomForContent(JDialog dialog) {
+        Insets insets = dialog.getInsets();
+        return dialog.getHeight() - insets.top - insets.bottom;
+    }
+
+    /**
+     * macOS tells a window the size it was given a moment after it was given it, and an older size in between, so
+     * the window is left alone until it has kept the size its content asks for a while. One that never does is
+     * given up on after five seconds, and the caller's assertion tells of it.
+     */
+    private static void settle(JDialog dialog) throws Exception {
+        long giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long keptSince = -1;
+        while (System.nanoTime() < giveUp) {
+            Thread.sleep(20);
+            if (!fitted(dialog)) {
+                keptSince = -1;
+            } else if (keptSince < 0) {
+                keptSince = System.nanoTime();
+            } else if (System.nanoTime() - keptSince >= TimeUnit.MILLISECONDS.toNanos(250)) {
+                return;
+            }
+        }
+    }
+
+    /** Whether the window has the size its content asks for, read where a window is always handled. */
+    private static boolean fitted(JDialog dialog) throws Exception {
+        boolean[] fitted = new boolean[1];
+        SwingUtilities.invokeAndWait(() -> fitted[0] = dialog.getSize().equals(dialog.getPreferredSize()));
+        return fitted[0];
     }
 
     private static int lineHeight(JComponent component) {
