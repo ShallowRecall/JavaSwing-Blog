@@ -7,6 +7,7 @@ import com.zyproject.service.NotFoundException;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -25,7 +26,6 @@ public final class SiteHandler implements HttpHandler {
     /** The pages run no scripts, and load nothing but their own files and images. */
     private static final String CONTENT_POLICY = "default-src 'none'; style-src 'self'; img-src 'self' https; "
             + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
-    private static final Pattern ADDRESS = Pattern.compile("[0-9a-fA-F:.]{2,45}");
     /** The name a browser asks for: a host name, an address in brackets, and a port. */
     private static final Pattern HOST = Pattern.compile("(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+])(?::[0-9]{1,5})?");
     /** How long, in seconds, the secret of the forms for signing in and up stays in its cookie. */
@@ -180,9 +180,13 @@ public final class SiteHandler implements HttpHandler {
     }
 
     /**
-     * Where the request came from. A reverse proxy is believed about it only when it is trusted, and then only
-     * on the last address it names: a proxy adds the address it saw itself to what it was given, so the last one
-     * is the only one that no visitor chose.
+     * Where the request came from. A reverse proxy is believed about it only when it is trusted, and its list is
+     * then read from the right: every proxy appends the address it saw itself, so the last address was written by
+     * the trusted proxy and each one before it by the proxy in front of that, as far as there are any. The
+     * addresses of the proxies named in trusted-proxies are stepped over, and the first address beyond them is the
+     * visitor's. Anything else ends the walk at the trusted proxy's own address: an entry that is not an address,
+     * because nothing to the left of it can be told from what a visitor made up, and a list of nothing but trusted
+     * proxies, as when there is no list at all.
      */
     private String clientAddress(HttpExchange exchange) {
         String peer = exchange.getRemoteAddress().getAddress().getHostAddress();
@@ -190,8 +194,17 @@ public final class SiteHandler implements HttpHandler {
         if (forwarded == null) {
             return peer;
         }
-        String nearest = forwarded.substring(forwarded.lastIndexOf(',') + 1).strip();
-        return ADDRESS.matcher(nearest).matches() ? nearest : peer;
+        String[] hops = forwarded.split(",", -1);
+        for (int i = hops.length - 1; i >= 0; i--) {
+            InetAddress hop = AddressRange.address(hops[i]);
+            if (hop == null) {
+                break;
+            }
+            if (config.trustedProxies().stream().noneMatch(range -> range.contains(hop))) {
+                return hop.getHostAddress();
+            }
+        }
+        return peer;
     }
 
     /** Whether the request came encrypted: straight in, or through a trusted proxy that says it did. */

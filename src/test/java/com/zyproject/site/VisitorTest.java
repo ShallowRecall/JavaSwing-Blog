@@ -59,7 +59,12 @@ class VisitorTest {
     }
 
     private SiteServer start(boolean trustProxy, Duration bodyTimeout) throws IOException {
-        SiteConfig config = new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", trustProxy);
+        return start(trustProxy, List.of(), bodyTimeout);
+    }
+
+    private SiteServer start(boolean trustProxy, List<AddressRange> trustedProxies, Duration bodyTimeout)
+            throws IOException {
+        SiteConfig config = new SiteConfig("127.0.0.1", 0, "测试博客", "一句话简介", trustProxy, trustedProxies);
         return SiteServer.start(config, 2, bodyTimeout, SiteWiring.handler(config, new ArticleService(articles),
                 new CommentService(comments), new LikeService(likes), new TaxonomyService(List::of, List::of),
                 users, now::get));
@@ -441,6 +446,75 @@ class VisitorTest {
         browser.forwardedFor = "198.51.100.7";
 
         assertEquals(303, browser.signUp("reader6", SECRET, SECRET).statusCode());
+    }
+
+    @Test
+    void theVisitorIsTheNearestAddressThatIsNotOneOfTheTrustedProxies() throws Exception {
+        // Without a trusted proxy the header is never read, so everybody is the address the server sees itself.
+        for (int i = 0; i < 5; i++) {
+            browser.forwardedFor = "198.51.100." + i;
+            assertEquals(303, browser.signUp("stranger" + i, SECRET, SECRET).statusCode());
+        }
+        browser.forwardedFor = "198.51.100.99";
+
+        assertEquals(429, browser.signUp("stranger5", SECRET, SECRET).statusCode());
+        server.close();
+        // The ranges of a CDN in front of the proxy, one of each IP version.
+        visit(start(true, List.of(AddressRange.parse("203.0.113.0/24"), AddressRange.parse("2001:db8:198::/48")),
+                Duration.ofSeconds(5)));
+        // What arrives: what the visitor made up, the visitor, and the address of the CDN the proxy saw.
+        browser.forwardedFor = "192.0.2.1, 198.51.100.7, 203.0.113.9";
+        for (int i = 1; i <= 5; i++) {
+            assertEquals(303, browser.signUp("reader" + i, SECRET, SECRET).statusCode());
+        }
+
+        assertEquals(429, browser.signUp("reader6", SECRET, SECRET).statusCode());
+        // Another visitor through another address of the CDN starts afresh, so neither the CDN's address nor the
+        // made-up one is the address counted.
+        browser.forwardedFor = "192.0.2.2, 198.51.100.8, 203.0.113.10";
+
+        assertEquals(303, browser.signUp("reader7", SECRET, SECRET).statusCode());
+        // The first visitor is still the one counted, whatever is written to the left of them.
+        browser.forwardedFor = "192.0.2.3, 198.51.100.7, 203.0.113.10";
+
+        assertEquals(429, browser.signUp("reader8", SECRET, SECRET).statusCode());
+        // The same over IPv6: every proxy writes an address its own way, and it is still one visitor.
+        browser.forwardedFor = "2001:db8:1::7, 2001:DB8:198::5, 2001:db8:198:0:0:0:0:9";
+        for (int i = 1; i <= 5; i++) {
+            assertEquals(303, browser.signUp("reader" + (10 + i), SECRET, SECRET).statusCode());
+        }
+        browser.forwardedFor = "2001:DB8:1:0:0:0:0:7, 2001:db8:198::6";
+
+        assertEquals(429, browser.signUp("reader16", SECRET, SECRET).statusCode());
+    }
+
+    @Test
+    void aListOfNothingButTrustedProxiesOrOneWithAnEntryThatIsNoAddressFallsBackToTheProxy() throws Exception {
+        server.close();
+        // 10.0.0.0/8 stands for a range that holds visitors too: whoever lies in it counts as the proxy itself.
+        visit(start(true, List.of(AddressRange.parse("203.0.113.0/24"), AddressRange.parse("10.0.0.0/8")),
+                Duration.ofSeconds(5)));
+        for (int i = 1; i <= 5; i++) {
+            browser.forwardedFor = "10.0.0." + i + ", 203.0.113.9";
+            assertEquals(303, browser.signUp("trusted" + i, SECRET, SECRET).statusCode());
+        }
+
+        // Nothing that is not trusted is left, so they all share the proxy's own address, the one a request
+        // without any header has too.
+        browser.forwardedFor = "10.0.0.99, 203.0.113.10";
+        assertEquals(429, browser.signUp("trusted6", SECRET, SECRET).statusCode());
+        browser.forwardedFor = null;
+        assertEquals(429, browser.signUp("trusted7", SECRET, SECRET).statusCode());
+        // An entry that is not an address ends the walk right there, because what is left of it may be the
+        // visitor's own doing. The proxy's own address is used instead, and its count is already full.
+        browser.forwardedFor = "198.51.100.50, unknown, 203.0.113.9";
+        assertEquals(429, browser.signUp("junk", SECRET, SECRET).statusCode());
+        browser.forwardedFor = "198.51.100.50, 203.0.113.9, unknown";
+        assertEquals(429, browser.signUp("junk", SECRET, SECRET).statusCode());
+        // One to the left of a real visitor is never reached.
+        browser.forwardedFor = "unknown, 198.51.100.50, 203.0.113.9";
+
+        assertEquals(303, browser.signUp("junk2", SECRET, SECRET).statusCode());
     }
 
     /** Whether the server ended the connection, by closing it or by resetting it. */
