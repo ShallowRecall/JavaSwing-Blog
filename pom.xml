@@ -19,6 +19,8 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <flyway.version>11.20.3</flyway.version>
         <commonmark.version>0.33.0</commonmark.version>
+        <angus-mail.version>2.0.5</angus-mail.version>
+        <greenmail.version>2.1.17</greenmail.version>
     </properties>
 
     <dependencyManagement>
@@ -86,6 +88,12 @@
             <artifactId>commonmark-ext-gfm-tables</artifactId>
             <version>${commonmark.version}</version>
         </dependency>
+        <dependency>
+            <!-- The letters that confirm an address go out through it; only the public site sends any. -->
+            <groupId>org.eclipse.angus</groupId>
+            <artifactId>angus-mail</artifactId>
+            <version>${angus-mail.version}</version>
+        </dependency>
 
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -96,6 +104,19 @@
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-mysql</artifactId>
             <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.icegreen</groupId>
+            <artifactId>greenmail-junit5</artifactId>
+            <version>${greenmail.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <!-- angus-mail already brings the one implementation of Jakarta Mail. -->
+                <exclusion>
+                    <groupId>org.eclipse.angus</groupId>
+                    <artifactId>jakarta.mail</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
     </dependencies>
 
